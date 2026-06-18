@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Token Maker · STL Generator — 金星 &amp; QN.Portfolio</title>
+  <style>
+    :root { color-scheme: dark }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0 }
+
+    body {
+      background: #1c2840;
+      color: #e2eefa;
+      font-family: 'SF Pro Display', -apple-system, 'Segoe UI', system-ui, sans-serif;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* Atmospheric background — same cold TechnoZen glow as the widget */
+    body::before {
+      content: '';
+      position: fixed; inset: 0; z-index: 0; pointer-events: none;
+      background:
+        radial-gradient(ellipse 120% 60% at 10% 0%, rgba(110,150,230,.14), transparent 55%),
+        radial-gradient(ellipse 80% 80% at 90% 100%, rgba(90,130,210,.10), transparent 55%);
+    }
+
+    /* ── TOP BAR — text only, no hero logo (the mark stays a quiet signature) ── */
+    .topbar {
+      position: relative; z-index: 10;
+      display: flex; align-items: center; gap: 14px;
+      padding: 14px 32px;
+      background: linear-gradient(180deg, rgba(58,76,112,.95) 0%, rgba(34,46,72,.92) 100%);
+      border-bottom: 1px solid rgba(255,255,255,.13);
+      overflow: hidden;
+    }
+    .topbar::after {
+      content: '';
+      position: absolute; bottom: 0; left: 0; right: 0; height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(200,134,26,.45) 35%, rgba(200,134,26,.65) 50%, rgba(200,134,26,.45) 65%, transparent);
+    }
+    .topbar::before {
+      content: '⬡';
+      position: absolute; right: 32px; top: 50%; transform: translateY(-50%);
+      font-size: 150px; color: rgba(200,134,26,.035); pointer-events: none; line-height: 1;
+    }
+
+    .tb-brand h1 {
+      font-size: 17px; font-weight: 800; letter-spacing: -.3px; color: #f0f6fc;
+    }
+    .tb-brand h1 span { color: #e0a83a; font-weight: 400; font-size: 14px; margin-left: 5px; opacity: .9 }
+    .tb-brand p { font-size: 11px; color: #aecbe8; margin-top: 2px }
+
+    .tb-spacer { flex: 1 }
+
+    .tb-badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 5px 11px; border-radius: 999px;
+      background: rgba(200,134,26,.12); border: 1px solid rgba(200,134,26,.3);
+      color: #e0a83a; font-size: 11px; font-weight: 700;
+    }
+
+    /* ── PAGE ── */
+    .page {
+      position: relative; z-index: 1;
+      max-width: 1640px; margin: 0 auto;
+      padding: 20px 24px 36px;
+      display: flex; flex-direction: column; gap: 18px;
+    }
+
+    /* ── WIDGET WRAPPER ── */
+    .widget-wrap {
+      border-radius: 22px; overflow: hidden;
+      box-shadow: 0 36px 110px rgba(0,0,0,.4), 0 0 0 1px rgba(200,134,26,.06);
+    }
+    #token-maker { --stlg-height: min(880px, calc(100vh - 112px)) }
+
+    /* ── FOOTER — the Kinsei mark lives here, as a quiet signature ── */
+    .footer {
+      display: flex; align-items: center; justify-content: center; gap: 10px;
+      padding: 18px; color: #7e98b8; font-size: 11.5px;
+      border-top: 1px solid rgba(255,255,255,.1);
+      flex-wrap: wrap;
+    }
+    .footer-sig {
+      display: inline-flex; align-items: center; gap: 6px;
+      opacity: .75; transition: opacity .2s;
+    }
+    .footer-sig:hover { opacity: 1 }
+    .footer-sig img { width: 16px; height: 16px; object-fit: contain; border-radius: 4px; }
+    .footer-sig b { color: #e0a83a; font-weight: 800; font-size: 13px; }
+    .footer-dot { opacity: .4 }
+
+    @media (max-width: 700px) {
+      .topbar { padding: 11px 16px }
+      .page { padding: 12px 12px 24px }
+      .tb-spacer { display: none }
+      #token-maker { --stlg-height: auto }
+    }
+  </style>
+</head>
+<body>
+
+<div class="topbar">
+  <div class="tb-brand">
+    <h1>Token Maker <span>· STL Generator</span></h1>
+  </div>
+  <div class="tb-spacer"></div>
+</div>
+
+<div class="page">
+
+  <div class="widget-wrap">
+    <div id="token-maker"></div>
+  </div>
+
+  <div class="footer">
+    <span class="footer-sig">
+      <img src="sdk/Kinsei.svg" alt="金星" onerror="this.src='sdk/Kinsei.png'">
+      <b>金星</b>
+    </span>
+    <span class="footer-dot">&middot;</span>
+    <span>QN.Portfolio</span>
+  </div>
+
+</div>
+
+<script src="sdk/stl-generator-widget.js"></script>
+<script>STLGenerator.mount('#token-maker');</script>
+
+</body>
+</html>
