@@ -97,6 +97,22 @@
       .tb-spacer { display: none }
       #token-maker { --stlg-height: auto }
     }
+    :root{color-scheme:light}
+    body{background:#f2f1ec;color:#30302b}
+    body::before{background:radial-gradient(ellipse at 15% 0%,#fff4be80,transparent 55%)}
+    .topbar{background:#fffef8;border-bottom:1px solid #e1dfd5}
+    .topbar::before,.topbar::after{display:none}
+    .tb-brand h1{color:#292925}.tb-brand h1 span{color:#827023}
+    .page{max-width:1920px;padding:16px 20px 24px}
+    .widget-wrap{box-shadow:0 14px 60px #302b1410}
+    .footer{color:#79766a;border-color:#dedbcf;padding:12px}
+    .footer-sig b{color:#887119}
+    .topbar{display:none}
+    .page{padding:10px 12px;gap:8px}
+    #token-maker{--stlg-height:calc(100dvh - 66px)}
+    .footer{justify-content:flex-end;padding:5px 2px;gap:9px;min-height:28px}
+    .footer-sig{opacity:1;order:2}.footer-dot{order:1}.footer-sig img{width:22px;height:22px}
+    @media(max-width:960px){#token-maker{--stlg-height:auto}}
   </style>
 </head>
 <body>
@@ -114,14 +130,14 @@
     <div id="token-maker"></div>
   </div>
 
-  <div class="footer">
+  <footer class="footer">
     <span class="footer-sig">
-      <img src="sdk/Kinsei.svg" alt="金星" onerror="this.src='sdk/Kinsei.png'">
+      <img src="sdk/Kinsei.svg" alt="Kinsei" onerror="this.src='sdk/Kinsei.png'">
       <b>金星</b>
     </span>
     <span class="footer-dot">&middot;</span>
     <span>QN.Portfolio</span>
-  </div>
+  </footer>
 
 </div>
 

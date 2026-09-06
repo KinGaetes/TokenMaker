@@ -3,6 +3,8 @@
 */
 (function(){
 'use strict';
+const sdkBase=typeof document!=='undefined'&&document.currentScript?.src ? new URL('.',document.currentScript.src).href : '';
+function loadGeometryScript(name){return new Promise((resolve,reject)=>{const script=document.createElement('script');script.src=sdkBase+name;script.onload=resolve;script.onerror=()=>reject(new Error('No se pudo cargar '+name));document.head.appendChild(script);});}
 
 /* ---- pipeline.js ---- */
 function clamp(v, a=0, b=1){ return Math.max(a, Math.min(b, v)); }
@@ -40,6 +42,7 @@ function regularPolygon(ctx, n, cx, cy, r, rot=0){
 }
 
 function createFaceSourceCanvas(face, pieceShape='circle', size=512){
+  if(pieceShape&&typeof pieceShape==='object'&&window.TokenGeometry)return window.TokenGeometry.renderSource(face,pieceShape,size);
   const canvas=makeCanvas(size), ctx=canvas.getContext('2d', {willReadFrequently:true});
   ctx.clearRect(0,0,size,size);
   ctx.fillStyle='black'; ctx.fillRect(0,0,size,size);
@@ -2584,14 +2587,14 @@ function reliefOptionsForFace(state, face, extra={}){
   }, extra||{});
 }
 function safeReliefForFlat(params, sides=1){
-  const r=params.relief||1.2;
+  const r=params.relief??1.2;
   if(params.reliefMode!=='engraved') return r;
   const thickness=params.thickness||3, residual=0.25;
   const available=Math.max(0.01,thickness-residual);
   return Math.min(r, sides>=2 ? available/2 : available);
 }
 function safeReliefForDice(params, size){
-  const r=params.relief||0.9;
+  const r=params.relief??0.9;
   if(params.reliefMode!=='engraved') return r;
   return Math.min(r, Math.max(0.05, size*0.12));
 }
@@ -2734,7 +2737,7 @@ function octa(size){ const verts=scaleVerts([[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[
 function d10(size){
   // D10 como dual de un antiprisma pentagonal regular. La construcción dual
   // garantiza 10 caras cometa estrictamente planas y aristas compartidas.
-  const h=0.55, antiVerts=[];
+  const h=0.85, antiVerts=[];
   for(let i=0;i<5;i++){
     const a=i*Math.PI*2/5;
     antiVerts.push([Math.cos(a),Math.sin(a),h]);
@@ -2938,6 +2941,7 @@ function effectiveResolution(wanted, params={}){
   return Math.max(minR, Math.min(maxR, Math.floor(wanted||minR)));
 }
 function buildMeshWithinBudget(state, processedFaces, wantedResolution){
+  if(window.TokenGeometry?.build)return window.TokenGeometry.build(state,processedFaces,effectiveResolution(wantedResolution,state.params));
   const p=state.params||{};
   const minR=Math.max(24, Math.floor(p.minRes||80));
   const maxTri=Math.max(1000, Math.floor(p.maxTriangles||120000));
@@ -3010,22 +3014,22 @@ function program(gl, vs, fs){ const p=gl.createProgram(); gl.attachShader(p,comp
 
 const VS=`
 attribute vec3 aPos; attribute vec3 aNormal;
-uniform mat4 uMVP; uniform mat4 uModel;
+uniform mat4 uMVP; uniform mat4 uModel; uniform vec3 uFaceOrigin; uniform vec3 uFaceNormal;
 varying vec3 vN; varying vec3 vP; varying float vH;
-void main(){ vec4 wp=uModel*vec4(aPos,1.0); vP=wp.xyz; vN=mat3(uModel)*aNormal; vH=aPos.z; gl_Position=uMVP*vec4(aPos,1.0); }
+void main(){ vec4 wp=uModel*vec4(aPos,1.0); vP=wp.xyz; vN=mat3(uModel)*aNormal; vH=dot(aPos-uFaceOrigin,uFaceNormal); gl_Position=uMVP*vec4(aPos,1.0); }
 `;
 const FS=`
 precision mediump float; varying vec3 vN; varying vec3 vP; varying float vH;
 uniform int uMode; uniform float uMinH; uniform float uMaxH;
 void main(){
   vec3 n=normalize(vN); vec3 light=normalize(vec3(0.45,0.7,0.95)); float d=max(dot(n,light),0.0);
-  vec3 base=vec3(0.62,0.66,0.70)*(0.28+d*0.86)+pow(max(dot(reflect(-light,n),normalize(vec3(0.0,0.0,1.0))),0.0),20.0)*0.15;
-  if(uMode==1){ float t=clamp((vH-uMinH)/(uMaxH-uMinH+0.0001),0.0,1.0); base=mix(vec3(0.10,0.18,0.34),vec3(0.76,0.91,1.0),t); }
+  vec3 base=vec3(0.68,0.68,0.66)*(0.28+d*0.86)+pow(max(dot(reflect(-light,n),normalize(vec3(0.0,0.0,1.0))),0.0),20.0)*0.15;
+  if(uMode==1){ float t=clamp((vH-uMinH)/(uMaxH-uMinH+0.0001),0.0,1.0); base=mix(vec3(0.16,0.16,0.15),vec3(1.0,0.84,0.30),t); }
   if(uMode==2){ base=n*0.5+0.5; }
   gl_FragColor=vec4(base,1.0);
 }`;
 const LineVS=`attribute vec3 aPos; uniform mat4 uMVP; void main(){ gl_Position=uMVP*vec4(aPos,1.0); }`;
-const LineFS=`precision mediump float; void main(){ gl_FragColor=vec4(0.73,0.88,1.0,0.32); }`;
+const LineFS=`precision mediump float; void main(){ gl_FragColor=vec4(0.96,0.86,0.48,0.32); }`;
 
 class Viewer3D{
   constructor(canvas){
@@ -3034,11 +3038,11 @@ class Viewer3D{
     const gl=this.gl; this.uint32Supported=(typeof WebGL2RenderingContext!=='undefined'&&gl instanceof WebGL2RenderingContext)||!!gl.getExtension('OES_element_index_uint'); this.indexType=gl.UNSIGNED_SHORT; this.prog=program(gl,VS,FS); this.lineProg=program(gl,LineVS,LineFS);
     this.posBuf=gl.createBuffer(); this.nBuf=gl.createBuffer(); this.idxBuf=gl.createBuffer(); this.lineBuf=gl.createBuffer();
     this.mesh=null; this.mode=0; this.wire=false; this.auto=true; this.rx=-0.62; this.ry=0.72; this.rz=0; this.zoom=92; this.pan=[0,0]; this.minH=-1; this.maxH=1; this.hasFit=false;
-    this.pointer(); requestAnimationFrame(()=>this.loop());
+    this.abort=new AbortController();this.pointer();this.animation=requestAnimationFrame(()=>this.loop());
   }
   pointer(){
     let down=false,last=[0,0],button=0;
-    this.canvas.addEventListener('pointerdown',e=>{ down=true; button=e.button; last=[e.clientX,e.clientY]; this.canvas.setPointerCapture(e.pointerId); });
+    this.canvas.addEventListener('pointerdown',e=>{ this.faceView=false;down=true; button=e.button; last=[e.clientX,e.clientY]; this.canvas.setPointerCapture(e.pointerId); });
     this.canvas.addEventListener('pointerup',()=>down=false); this.canvas.addEventListener('pointercancel',()=>down=false);
     this.canvas.addEventListener('pointermove',e=>{ if(!down)return; const dx=e.clientX-last[0],dy=e.clientY-last[1]; last=[e.clientX,e.clientY];
       if(button===1 || e.shiftKey){ this.pan[0]+=dx*0.04; this.pan[1]-=dy*0.04; }
@@ -3049,6 +3053,7 @@ class Viewer3D{
     this.canvas.addEventListener('dblclick',()=>this.center());
   }
   setMesh(mesh){
+    if(mesh._engine&&window.TokenGeometry)mesh=window.TokenGeometry.renderMesh(mesh);
     this.mesh=mesh; const gl=this.gl;
     const pos=new Float32Array(mesh.positions), nor=new Float32Array(mesh.normals);
     let maxIndex=0; for(const i of mesh.indices) if(i>maxIndex) maxIndex=i;
@@ -3066,11 +3071,13 @@ class Viewer3D{
   }
   fit(resetPan=true){ if(!this.mesh)return; const p=this.mesh.positions; let max=1; for(let i=0;i<p.length;i+=3) max=Math.max(max, Math.hypot(p[i],p[i+1],p[i+2])); this.zoom=Math.max(18, max*4.35); if(resetPan) this.pan=[0,0]; }
   center(){ this.fit(true); }
-  setView(name){ this.auto=false; if(name==='front'){this.rx=0;this.ry=0;this.rz=0;} if(name==='back'){this.rx=0;this.ry=Math.PI;this.rz=0;} if(name==='side'){this.rx=0;this.ry=Math.PI/2;this.rz=0;} if(name==='top'){this.rx=-Math.PI/2;this.ry=0;this.rz=0;} if(name==='iso'){this.rx=-0.62;this.ry=0.72;this.rz=0;} }
-  loop(){ this.draw(); requestAnimationFrame(()=>this.loop()); }
+  setFaceView(face){if(!face)return;this.activeFace=face;this.auto=false;this.faceView=true;this.ry=Math.asin(Math.max(-1,Math.min(1,-face.n[0])));if(Math.abs(Math.cos(this.ry))>1e-6){this.rx=Math.atan2(face.n[1],face.n[2]);this.rz=Math.atan2(face.v[0],face.u[0]);}else{this.rx=0;this.rz=Math.atan2(-face.u[1],face.v[1]);}this.fit(true);}
+  setView(name){ this.faceView=false;this.auto=false; if(name==='front'){this.rx=0;this.ry=0;this.rz=0;} if(name==='back'){this.rx=0;this.ry=Math.PI;this.rz=0;} if(name==='side'){this.rx=0;this.ry=Math.PI/2;this.rz=0;} if(name==='top'){this.rx=-Math.PI/2;this.ry=0;this.rz=0;} if(name==='iso'){this.rx=-0.62;this.ry=0.72;this.rz=0;} }
+  loop(){if(this.destroyed)return;this.draw();this.animation=requestAnimationFrame(()=>this.loop()); }
+  destroy(){this.destroyed=true;cancelAnimationFrame(this.animation);this.abort.abort();const gl=this.gl;for(const b of [this.posBuf,this.nBuf,this.idxBuf,this.lineBuf])gl.deleteBuffer(b);gl.deleteProgram(this.prog);gl.deleteProgram(this.lineProg);this.mesh=null;}
   resize(){ const c=this.canvas; const r=window.devicePixelRatio||1; const w=Math.max(1,Math.floor(c.clientWidth*r)), h=Math.max(1,Math.floor(c.clientHeight*r)); if(c.width!==w||c.height!==h){ c.width=w;c.height=h; } }
   draw(){
-    const gl=this.gl; this.resize(); gl.viewport(0,0,this.canvas.width,this.canvas.height); gl.clearColor(0,0,0,1); gl.enable(gl.DEPTH_TEST); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    const gl=this.gl; this.resize(); gl.viewport(0,0,this.canvas.width,this.canvas.height); gl.clearColor(.12,.12,.115,1); gl.enable(gl.DEPTH_TEST); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
     if(!this.mesh) return; if(this.auto) this.ry+=0.003;
     const aspect=this.canvas.width/this.canvas.height; const proj=mat4Perspective(45*Math.PI/180,aspect,0.1,1000);
     const view=mat4Translate(this.pan[0],this.pan[1],-this.zoom);
@@ -3082,8 +3089,9 @@ class Viewer3D{
     gl.bindBuffer(gl.ARRAY_BUFFER,this.nBuf); gl.enableVertexAttribArray(locNor); gl.vertexAttribPointer(locNor,3,gl.FLOAT,false,0,0);
     gl.uniformMatrix4fv(gl.getUniformLocation(this.prog,'uMVP'),false,new Float32Array(mvp));
     gl.uniformMatrix4fv(gl.getUniformLocation(this.prog,'uModel'),false,new Float32Array(model));
+    gl.uniform3fv(gl.getUniformLocation(this.prog,'uFaceOrigin'),this.activeFace?.c||[0,0,0]);gl.uniform3fv(gl.getUniformLocation(this.prog,'uFaceNormal'),this.activeFace?.n||[0,0,1]);
     gl.uniform1i(gl.getUniformLocation(this.prog,'uMode'),this.mode);
-    gl.uniform1f(gl.getUniformLocation(this.prog,'uMinH'),this.minH); gl.uniform1f(gl.getUniformLocation(this.prog,'uMaxH'),this.maxH);
+    gl.uniform1f(gl.getUniformLocation(this.prog,'uMinH'),this.activeFace?-this.reliefRange:this.minH); gl.uniform1f(gl.getUniformLocation(this.prog,'uMaxH'),this.activeFace?this.reliefRange:this.maxH);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,this.idxBuf); gl.drawElements(gl.TRIANGLES,this.mesh.indices.length,this.indexType,0);
     if(this.wire){
       gl.useProgram(this.lineProg); const lp=gl.getAttribLocation(this.lineProg,'aPos'); gl.bindBuffer(gl.ARRAY_BUFFER,this.posBuf); gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp,3,gl.FLOAT,false,0,0); gl.uniformMatrix4fv(gl.getUniformLocation(this.lineProg,'uMVP'),false,new Float32Array(mvp)); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,this.lineBuf); gl.drawElements(gl.LINES,this.lineCount,this.indexType,0);
@@ -3167,8 +3175,10 @@ function svgRenderGeometry(svgText,size){
   else if(width&&height&&Number(width[1])>0&&Number(height[1])>0) aspect=Number(width[1])/Number(height[1]);
   aspect=Math.max(1/32,Math.min(32,aspect));
   const renderW=aspect>=1?size:Math.max(1,Math.round(size*aspect)),renderH=aspect>=1?Math.max(1,Math.round(size/aspect)):size;
-  const normalized=String(svgText||'').replace(/<svg\b([^>]*)>/i,(m,a)=>`<svg${a.replace(/\s(?:width|height)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,'')} width="${renderW}" height="${renderH}">`);
-  return {svg:normalized,width:renderW,height:renderH};
+  // Preserve the SVG's native viewport. Changing width/height without a viewBox
+  // changes the drawing's coordinate system instead of scaling its contents.
+  // drawImage performs the vector-to-canvas scaling into renderW/renderH.
+  return {svg:String(svgText||''),width:renderW,height:renderH};
 }
 function isSVGFile(file){ return !!file && (file.type==='image/svg+xml'||/\.svg$/i.test(file.name||'')); }
 function readFileText(file){
@@ -3201,7 +3211,7 @@ const STYLE_ID = 'stl-generator-widget-style-v03';
 
 function injectStyle(){
   if(document.getElementById(STYLE_ID)) return;
-  const css = `.stlg-widget{
+  const css = `.stlg-widget [data-role=file]{display:none}.stlg-widget{
   --g:#c8861a;--g2:#e0a83a;--g3:#f0c058;
   --gd:rgba(200,134,26,.14);--gg:rgba(200,134,26,.30);--gl:rgba(200,134,26,.45);
   --bg:#1c2840;
@@ -3426,10 +3436,11 @@ function injectStyle(){
 .stlg-widget[data-faces="2"] .only-many{display:none}
 .stlg-widget:not([data-faces="2"]) .only-two{display:none}
 /* ── RESPONSIVE ──────────────────────────────── */
-@media(max-width:1100px){.stlg-widget{height:auto;max-height:none}.stlg-grid{grid-template-columns:1fr;height:auto;overflow:visible}.stlg-panel{border-right:none;border-bottom:1px solid var(--ln)}.stlg-canvaswrap{height:420px}.stlg-spacer{display:none}.stlg-kinsei-sig{bottom:48px}}
+@media(max-width:1100px){.stlg-widget [data-role=file]{display:none}.stlg-widget{height:auto;max-height:none}.stlg-grid{grid-template-columns:1fr;height:auto;overflow:visible}.stlg-panel{border-right:none;border-bottom:1px solid var(--ln)}.stlg-canvaswrap{height:420px}.stlg-spacer{display:none}.stlg-kinsei-sig{bottom:48px}}
 @media(max-width:560px){.stlg-preview2d{grid-template-columns:1fr}.stlg-export-row{flex-direction:column;align-items:stretch}.stlg-2{grid-template-columns:1fr}}
 `;
   const s=document.createElement('style'); s.id=STYLE_ID; s.textContent=css; document.head.appendChild(s);
+  const theme=document.createElement('link');theme.rel='stylesheet';theme.href=sdkBase+'workbench.css';document.head.appendChild(theme);
 }
 
 function $(a, b){ return (typeof a === 'string' ? (b || document) : a).querySelector(typeof a === 'string' ? a : b); }
@@ -3457,7 +3468,7 @@ function formatVal(id, val){
   if(id==='curve' || id==='bevelWidth' || id==='contourSmooth' || id==='bevel' || id==='detailPreserve' || id==='planarOptimize' || id==='cornerPreserve') return val+'%';
   return String(val);
 }
-function newFace(i){ return {index:i, sourceType:'text', text:String(i+1), icon:'star', font:'', image:null, imageLabel:'', scale:1, offsetX:0, offsetY:0, rotation:0, flipX:false, flipY:false, faceDetailRes:0, processing:{brightness:0,contrast:100,gamma:100,flatten:0,levels:4,blend:0,threshold:6,noise:0,invert:false,blackVoid:true}}; }
+function newFace(i){ return {index:i, sourceType:'text', text:String(i+1), icon:'star', font:'', image:null, imageLabel:'', scale:1, offsetX:0, offsetY:0, rotation:0, flipX:false, flipY:false, faceDetailRes:0, processing:{brightness:0,contrast:100,gamma:100,flatten:0,levels:2,blend:0,threshold:6,noise:0,invert:false,blackVoid:true}}; }
 function faceShapeForPiece(state){
   if(state.kind==='dice'){
     if(['d4','d8','d20'].includes(state.pieceType)) return 'triangle';
@@ -3517,11 +3528,14 @@ function bevelSharpEdges(mesh, bevelMM){
   if(typeof mesh.computeNormals==='function') mesh.computeNormals();
 }
 
+const FACE_RELIEF_DEFAULTS={curve:0,binaryProfile:'step',bevelWidth:10,reconstruction:true,contourSmooth:0,bevel:0,detailPreserve:90,planarOptimize:62,cornerPreserve:90,engraveTopBand:false};
+const FACE_PLACEMENT_KEYS=['scale','offsetX','offsetY','rotation','flipX','flipY','faceDetailRes','font'];
 class STLGeneratorApp{
   constructor(root, config={}){
     this.root=root; this.config=config; this.view='processed'; this.loadedImages=[]; this.viewer=null; this.buildScheduled=null; this.replaceTarget=null; this.livePreview=true; this._pendingConfirm=null; this._tooltipEl=null;
     this.state={kind:'flat', pieceType:'coin', flatShape:'circle', flatSides:1, selectedFace:0, params:{diameter:40,width:48,height:32,diceSize:32,thickness:3,relief:1.2,borderEnabled:true,borderWidth:1.2,borderHeight:.45,detailRes:520,previewRes:520,exportRes:520,minRes:128,maxRes:1200,maxTriangles:180000,curve:30,binaryProfile:'step',bevelWidth:10,reconstruction:true,contourSmooth:20,bevel:0,detailPreserve:90,planarOptimize:62,cornerPreserve:90,edgePattern:'smooth',edgeFrequency:80,edgeDepth:0,reliefMode:'raised',engraveTopBand:false, shapeBevel:0}, faces:[newFace(0)]};
-    this.render(); this.bind(); this.syncAll(); this.buildPreviewSoon(80);
+    this.state.params.shapeBevelSegments=1;this.faceSelection=new Set([0]);this.workspace='faces';this.facePage=0;
+    this.revision=0;this.history=[];this.historyIndex=-1;this.imageIds=new WeakMap();this.nextImageId=1;this.render(); this.bind(); this.syncAll(); this.buildPreviewSoon(80);
   }
   render(){
     injectStyle();
@@ -3539,6 +3553,11 @@ class STLGeneratorApp{
         </div>
         <div class="stlg-spacer"></div>
         <div class="stlg-head-actions">
+          <button class="ghost" data-action="project-save">Guardar proyecto</button>
+          <button class="ghost" data-action="project-open">Abrir proyecto</button>
+          <input type="file" data-role="project-file" accept=".json,.tokenmaker" hidden>
+          <button class="ghost" data-action="undo" title="Deshacer">↶</button>
+          <button class="ghost" data-action="redo" title="Rehacer">↷</button>
           <button class="ghost" data-action="help">? Ayuda</button>
           <div class="stlg-export-row">
             <input type="text" class="stlg-export-name" data-role="export-name" placeholder="nombre_stl">
@@ -3565,9 +3584,9 @@ class STLGeneratorApp{
           <div class="stlg-sec" id="sec-type"><button class="stlg-sec-head" data-collapse="sec-type"><span class="stlg-hex-num">2</span><span class="stlg-sec-title">Tipo de pieza</span><span class="stlg-chev">&#x25BE;</span></button><div class="stlg-sec-body">
 <div class="stlg-kindgrid">
   <button data-action="kind-flat" class="active">&#x1FA99; Ficha / Token</button>
-  <button data-action="kind-dice">&#x1F3B2; Dado <span class="stlg-exp-badge">Experimental</span></button>
+  <button data-action="kind-dice">&#x1F3B2; Dado</button>
 </div>
-<p class="stlg-help" data-role="mode-help">1 imagen = 1 cara. 2 im&aacute;genes = moneda doble. 4/6/8/10/12/20 = dado autom&aacute;tico.</p>
+<p class="stlg-help" data-role="mode-help">Elige ficha o dado. Las im&aacute;genes se asignan en orden a sus caras; puedes editar cada una por separado.</p>
 <div class="stlg-softbox only-flat">
   <h3>Forma de la pieza</h3>
   <select data-role="shape-select">
@@ -3581,7 +3600,7 @@ class STLGeneratorApp{
   </select>
 </div>
 <div class="stlg-softbox only-dice">
-  <div class="stlg-exp-note"><b>Secci&oacute;n experimental.</b> La generaci&oacute;n de dados todav&iacute;a puede presentar fallas de geometr&iacute;a, relieve, vista previa o exportaci&oacute;n. Revisa cuidadosamente el modelo antes de imprimirlo.</div>
+  <div class="stlg-exp-note">Cada cara tiene contenido independiente. La gu&iacute;a interior muestra el espacio disponible y reserva un margen para las aristas.</div>
   <h3>Tipo de dado</h3>
   <div data-role="dice-locked" class="stlg-help"></div>
   <select data-role="dice-select">
@@ -3601,6 +3620,7 @@ class STLGeneratorApp{
   <button data-action="source-text" class="active">&#x270F; Texto</button>
   <button data-action="source-icon">&#x2605; Icono</button>
   <button data-action="source-image">&#x1F5BC; Imagen</button>
+  <button data-action="source-empty">Vacía</button>
 </div>
 <div data-role="text-box">
   <div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Texto / n&uacute;mero</span></div><div class="stlg-ci"><textarea data-role="face-text" class="stlg-textarea" placeholder="Ej: 1, A, &#x2665;..."></textarea></div></div>
@@ -3663,7 +3683,7 @@ class STLGeneratorApp{
 </div>
 <div class="only-dice"><div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Tama&ntilde;o del dado</span><button class="stlg-info-btn" data-info="diameter" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="diceSize" type="range" min="18" max="60" value="32"><output class="stlg-out" data-out="diceSize"></output></div></div></div>
 <div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Grosor base</span><button class="stlg-info-btn" data-info="thickness" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="thickness" type="range" min="2" max="240" value="30"><output class="stlg-out" data-out="thickness"></output></div></div>
-<div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Altura del relieve</span><button class="stlg-info-btn" data-info="relief" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="relief" type="range" min="1" max="900" value="120"><output class="stlg-out" data-out="relief"></output></div></div>
+<div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Altura del relieve</span><button class="stlg-info-btn" data-info="relief" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="relief" type="range" min="0" max="900" value="120"><output class="stlg-out" data-out="relief"></output></div></div>
 <div class="stlg-lr" style="margin-top:6px"><div class="stlg-lr"><span class="stlg-lbl">Modo del relieve</span><button class="stlg-info-btn" data-info="reliefMode" tabindex="-1" type="button">i</button></div></div>
 <select data-model="reliefMode" style="margin:4px 0 7px">
   <option value="raised">&#x2191; Elevado &mdash; sobresale</option>
@@ -3671,10 +3691,10 @@ class STLGeneratorApp{
 </select>
 <div data-role="curve-control"><div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Curvatura</span><button class="stlg-info-btn" data-info="curve" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="curve" type="range" min="0" max="100" value="30"><output class="stlg-out" data-out="curve"></output></div></div></div>
 </div>
-<details class="stlg-disc" open><summary class="stlg-disc-sum"><span class="stlg-disc-dot"></span>Suavizado de aristas (bevel)</summary><div class="stlg-disc-body"><div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Redondear aristas (mm)</span><button class="stlg-info-btn" data-info="shapeBevel" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="shapeBevel" type="range" min="0" max="40" value="0"><output class="stlg-out" data-out="shapeBevel"></output></div></div><p class="stlg-help" style="margin-top:4px">Suaviza las aristas del modelo. Recomendado en dados. 0 = aristas perfectas.</p></div></details>
+<details class="stlg-disc" open><summary class="stlg-disc-sum"><span class="stlg-disc-dot"></span>Chaflán de la base</summary><div class="stlg-disc-body"><div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Anchura del chaflán (mm)</span><button class="stlg-info-btn" data-info="shapeBevel" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="shapeBevel" type="range" min="0" max="40" value="0"><output class="stlg-out" data-out="shapeBevel"></output></div></div><p class="stlg-help" style="margin-top:4px">Recorta las aristas con caras nuevas y conserva planas las caras principales. 0 = sin chaflán.</p></div></details>
 <details class="stlg-disc" open><summary class="stlg-disc-sum"><span class="stlg-disc-dot"></span>Borde exterior decorativo</summary><div class="stlg-disc-body"><label class="stlg-tog"><input data-model="borderEnabled" type="checkbox" checked><span>Activar borde</span><button class="stlg-info-btn" data-info="borderEnabled" tabindex="-1" type="button">i</button></label><div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Ancho del borde</span><button class="stlg-info-btn" data-info="borderWidth" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="borderWidth" type="range" min="2" max="60" value="12"><output class="stlg-out" data-out="borderWidth"></output></div></div><div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Altura del borde</span><button class="stlg-info-btn" data-info="borderHeight" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="borderHeight" type="range" min="0" max="180" value="45"><output class="stlg-out" data-out="borderHeight"></output></div></div></div></details>
 <details class="stlg-disc"><summary class="stlg-disc-sum"><span class="stlg-disc-dot"></span>Reconstrucci&oacute;n anti-dientes</summary><div class="stlg-disc-body"><label class="stlg-tog"><input data-model="reconstruction" type="checkbox" checked><span>Activar reconstrucci&oacute;n</span><button class="stlg-info-btn" data-info="reconstruction" tabindex="-1" type="button">i</button></label><div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Suavidad contorno</span><button class="stlg-info-btn" data-info="contourSmooth" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="contourSmooth" type="range" min="0" max="100" value="28"><output class="stlg-out" data-out="contourSmooth"></output></div></div><div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Bisel / redondeo</span><button class="stlg-info-btn" data-info="bevel" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="bevel" type="range" min="0" max="100" value="0"><output class="stlg-out" data-out="bevel"></output></div></div><div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Proteger detalles</span><button class="stlg-info-btn" data-info="detailPreserve" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="detailPreserve" type="range" min="0" max="100" value="88"><output class="stlg-out" data-out="detailPreserve"></output></div></div><div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Reducir planos</span><button class="stlg-info-btn" data-info="planarOptimize" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="planarOptimize" type="range" min="0" max="100" value="58"><output class="stlg-out" data-out="planarOptimize"></output></div></div><div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Conservar esquinas</span><button class="stlg-info-btn" data-info="cornerPreserve" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="cornerPreserve" type="range" min="0" max="100" value="88"><output class="stlg-out" data-out="cornerPreserve"></output></div></div></div></details>
-<details class="stlg-disc"><summary class="stlg-disc-sum"><span class="stlg-disc-dot"></span>Calidad y resoluci&oacute;n (global)</summary><div class="stlg-disc-body"><div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Resoluci&oacute;n base (voxels)</span><button class="stlg-info-btn" data-info="detailRes" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="detailRes" type="range" min="80" max="1200" value="560"><output class="stlg-out" data-out="detailRes"></output></div></div><div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Resoluci&oacute;n m&iacute;nima</span><button class="stlg-info-btn" data-info="minRes" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="minRes" type="range" min="48" max="360" value="160"><output class="stlg-out" data-out="minRes"></output></div></div><div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Resoluci&oacute;n m&aacute;xima</span><button class="stlg-info-btn" data-info="maxRes" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="maxRes" type="range" min="220" max="1400" value="960"><output class="stlg-out" data-out="maxRes"></output></div></div><div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">L&iacute;mite tri&aacute;ngulos</span><button class="stlg-info-btn" data-info="maxTriangles" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="maxTriangles" type="range" min="10000" max="260000" value="180000" step='5000'><output class="stlg-out" data-out="maxTriangles"></output></div></div></div></details></div></div>
+<details class="stlg-disc"><summary class="stlg-disc-sum"><span class="stlg-disc-dot"></span>Calidad y resoluci&oacute;n (global)</summary><div class="stlg-disc-body"><div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Resoluci&oacute;n base (muestras/lado)</span><button class="stlg-info-btn" data-info="detailRes" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="detailRes" type="range" min="80" max="1200" value="560"><output class="stlg-out" data-out="detailRes"></output></div></div><div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Resoluci&oacute;n m&iacute;nima</span><button class="stlg-info-btn" data-info="minRes" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="minRes" type="range" min="48" max="360" value="160"><output class="stlg-out" data-out="minRes"></output></div></div><div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">Resoluci&oacute;n m&aacute;xima</span><button class="stlg-info-btn" data-info="maxRes" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="maxRes" type="range" min="220" max="1400" value="960"><output class="stlg-out" data-out="maxRes"></output></div></div><div class="stlg-ctrl"><div class="stlg-lr"><span class="stlg-lbl">L&iacute;mite tri&aacute;ngulos</span><button class="stlg-info-btn" data-info="maxTriangles" tabindex="-1" type="button">i</button></div><div class="stlg-ci"><input data-model="maxTriangles" type="range" min="10000" max="260000" value="180000" step='5000'><output class="stlg-out" data-out="maxTriangles"></output></div></div></div></details></div></div>
         </aside>
         <section class="stlg-panel">
           <div class="stlg-block">
@@ -3718,6 +3738,7 @@ class STLGeneratorApp{
           <div class="stlg-viewbar">
             <button data-action="view-iso" class="active">&#x2B21; ISO</button>
             <button data-action="view-front">Frente</button>
+            <button data-action="view-face">Cara activa</button>
             <button data-action="view-back" class="only-two">Reverso</button>
             <button data-action="view-side">Lado</button>
             <button data-action="view-center">&#x2295;</button>
@@ -3747,14 +3768,13 @@ class STLGeneratorApp{
             <span data-role="status-line">Preparando preview&hellip;</span>
             <span data-role="warning-line">sin advertencias</span>
           </div>
-          <div class="stlg-kinsei-sig" title="金星 &middot; QN.Portfolio"><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHhtbG5zOnhsaW5rPSJodHRwOi8vd3d3LnczLm9yZy8xOTk5L3hsaW5rIiB3aWR0aD0iMTAwIiB6b29tQW5kUGFuPSJtYWduaWZ5IiB2aWV3Qm94PSIwIDAgNzUgNzQuOTk5OTk3IiBoZWlnaHQ9IjEwMCIgcHJlc2VydmVBc3BlY3RSYXRpbz0ieE1pZFlNaWQgbWVldCIgdmVyc2lvbj0iMS4wIj48ZGVmcz48Zy8+PGNsaXBQYXRoIGlkPSJjMWVjYmJmZjEwIj48cmVjdCB4PSIwIiB3aWR0aD0iNDIiIHk9IjAiIGhlaWdodD0iNzIiLz48L2NsaXBQYXRoPjxjbGlwUGF0aCBpZD0iMWJiY2E2NzViMSI+PHJlY3QgeD0iMCIgd2lkdGg9IjQxIiB5PSIwIiBoZWlnaHQ9IjczIi8+PC9jbGlwUGF0aD48Y2xpcFBhdGggaWQ9ImIyODdjOWU2MmIiPjxwYXRoIGQ9Ik0gMS41ODk4NDQgOC41NjI1IEwgNzMuNDAyMzQ0IDguNTYyNSBMIDczLjQwMjM0NCA2Ny40OTYwOTQgTCAxLjU4OTg0NCA2Ny40OTYwOTQgWiBNIDEuNTg5ODQ0IDguNTYyNSAiIGNsaXAtcnVsZT0ibm9uemVybyIvPjwvY2xpcFBhdGg+PGNsaXBQYXRoIGlkPSI0OWNiM2I0YzkyIj48cGF0aCBkPSJNIDE3LjY5OTIxOSAxMS4wMzkwNjIgTCAyNC4wNTA3ODEgMTEuMDM5MDYyIEwgMjQuMDUwNzgxIDE3LjE0ODQzOCBMIDE3LjY5OTIxOSAxNy4xNDg0MzggWiBNIDE3LjY5OTIxOSAxMS4wMzkwNjIgIiBjbGlwLXJ1bGU9Im5vbnplcm8iLz48L2NsaXBQYXRoPjxjbGlwUGF0aCBpZD0iNTE0ZDZlNzk3YiI+PHBhdGggZD0iTSAyMi4zMTI1IDExLjAzOTA2MiBMIDE5LjQzNzUgMTEuMDM5MDYyIEwgMTcuNzAzMTI1IDE3LjE0ODQzOCBMIDI0LjA1MDc4MSAxNy4xNDg0MzggWiBNIDIyLjMxMjUgMTEuMDM5MDYyICIgY2xpcC1ydWxlPSJub256ZXJvIi8+PC9jbGlwUGF0aD48Y2xpcFBhdGggaWQ9IjZlZTA0MjM3ZGQiPjxwYXRoIGQ9Ik0gMC42OTkyMTkgMC4wMzkwNjI1IEwgNy4wNTA3ODEgMC4wMzkwNjI1IEwgNy4wNTA3ODEgNi4xNDg0MzggTCAwLjY5OTIxOSA2LjE0ODQzOCBaIE0gMC42OTkyMTkgMC4wMzkwNjI1ICIgY2xpcC1ydWxlPSJub256ZXJvIi8+PC9jbGlwUGF0aD48Y2xpcFBhdGggaWQ9IjdiNjhmMGVlM2QiPjxwYXRoIGQ9Ik0gNS4zMTI1IDAuMDM5MDYyNSBMIDIuNDM3NSAwLjAzOTA2MjUgTCAwLjcwMzEyNSA2LjE0ODQzOCBMIDcuMDUwNzgxIDYuMTQ4NDM4IFogTSA1LjMxMjUgMC4wMzkwNjI1ICIgY2xpcC1ydWxlPSJub256ZXJvIi8+PC9jbGlwUGF0aD48Y2xpcFBhdGggaWQ9ImVlZGZiNWM2ZWYiPjxyZWN0IHg9IjAiIHdpZHRoPSI4IiB5PSIwIiBoZWlnaHQ9IjciLz48L2NsaXBQYXRoPjwvZGVmcz48ZyB0cmFuc2Zvcm09Im1hdHJpeCgxLCAwLCAwLCAxLCAxLCAxKSI+PGcgY2xpcC1wYXRoPSJ1cmwoI2MxZWNiYmZmMTApIj48ZyBmaWxsPSIjZmZiZDU5IiBmaWxsLW9wYWNpdHk9IjEiPjxnIHRyYW5zZm9ybT0idHJhbnNsYXRlKDAuNjIxMjE3LCA1NS43MDYxMDEpIj48Zz48cGF0aCBkPSJNIDM2LjM5MDYyNSAtMi41OTM3NSBMIDM2LjM5MDYyNSAyLjU0Njg3NSBMIDMuMTcxODc1IDIuNTQ2ODc1IEwgMy4xNzE4NzUgLTIuNTkzNzUgTCAxMC43NSAtMi41OTM3NSBDIDEwLjU4MjAzMSAtMy4zMDA3ODEgMTAuMzE2NDA2IC00LjEzMjgxMiA5Ljk1MzEyNSAtNS4wOTM3NSBDIDkuNTk3NjU2IC02LjA2MjUgOS4yMDMxMjUgLTcuMDM5MDYyIDguNzY1NjI1IC04LjAzMTI1IEMgOC4zMjgxMjUgLTkuMDMxMjUgNy44Nzg5MDYgLTkuODk4NDM4IDcuNDIxODc1IC0xMC42NDA2MjUgTCAxMS4yODEyNSAtMTIuNTQ2ODc1IEwgNS4wMzEyNSAtMTIuNTQ2ODc1IEwgNS4wMzEyNSAtMTcuNTc4MTI1IEwgMTYuOTUzMTI1IC0xNy41NzgxMjUgTCAxNi45NTMxMjUgLTIyLjMyODEyNSBMIDkuNTc4MTI1IC0yMi4zMjgxMjUgTCA5LjU3ODEyNSAtMjQuNzY1NjI1IEMgOS4zNzg5MDYgLTI0LjU2NjQwNiA5LjE3OTY4OCAtMjQuMzY3MTg4IDguOTg0Mzc1IC0yNC4xNzE4NzUgQyA4Ljc4NTE1NiAtMjMuOTg0Mzc1IDguNTc4MTI1IC0yMy43ODkwNjIgOC4zNTkzNzUgLTIzLjU5Mzc1IEwgNy44MTI1IC0yMy4xMDkzNzUgQyA3LjI1NzgxMiAtMjIuNTg1OTM4IDYuNjg3NSAtMjIuMDcwMzEyIDYuMDkzNzUgLTIxLjU2MjUgQyA1LjUwNzgxMiAtMjEuMDYyNSA0LjkxMDE1NiAtMjAuNjEzMjgxIDQuMjk2ODc1IC0yMC4yMTg3NSBMIDEuMjY1NjI1IC0yNC45MDYyNSBDIDIuODI4MTI1IC0yNS44NTE1NjIgNC4zNjMyODEgLTI3LjAwNzgxMiA1Ljg3NSAtMjguMzc1IEMgNy4zOTQ1MzEgLTI5Ljc1IDguODQ3NjU2IC0zMS4yMTg3NSAxMC4yMzQzNzUgLTMyLjc4MTI1IEMgMTEuNjE3MTg4IC0zNC4zNDM3NSAxMi44NTE1NjIgLTM1LjkxMDE1NiAxMy45Mzc1IC0zNy40ODQzNzUgQyAxNS4wMzEyNSAtMzkuMDY2NDA2IDE1LjkyMTg3NSAtNDAuNTM5MDYyIDE2LjYwOTM3NSAtNDEuOTA2MjUgTCAyMS45Mzc1IC00MS45MDYyNSBDIDIzLjI2OTUzMSAtMzkuNTkzNzUgMjQuODQ3NjU2IC0zNy4zNjcxODggMjYuNjcxODc1IC0zNS4yMzQzNzUgQyAyOC40OTIxODggLTMzLjEwOTM3NSAzMC40MTAxNTYgLTMxLjIwNzAzMSAzMi40MjE4NzUgLTI5LjUzMTI1IEMgMzQuNDQxNDA2IC0yNy44NTE1NjIgMzYuMzgyODEyIC0yNi41MzkwNjIgMzguMjUgLTI1LjU5Mzc1IEwgMzUuMDYyNSAtMjAuMjY1NjI1IEMgMzQuMTU2MjUgLTIwLjg1OTM3NSAzMy4xNTYyNSAtMjEuNTY2NDA2IDMyLjA2MjUgLTIyLjM5MDYyNSBDIDMwLjk3NjU2MiAtMjMuMjIyNjU2IDMwLjAzOTA2MiAtMjQuMDYyNSAyOS4yNSAtMjQuOTA2MjUgTCAyOS4yNSAtMjIuMzI4MTI1IEwgMjEuODI4MTI1IC0yMi4zMjgxMjUgTCAyMS44MjgxMjUgLTE3LjU3ODEyNSBMIDM0LjE0MDYyNSAtMTcuNTc4MTI1IEwgMzQuMTQwNjI1IC0xMi41NDY4NzUgTCAyMS44MjgxMjUgLTEyLjU0Njg3NSBMIDIxLjgyODEyNSAtMi41OTM3NSBMIDI2LjA3ODEyNSAtMi41OTM3NSBMIDIzLjE1NjI1IC0zLjk1MzEyNSBDIDIzLjU3MDMxMiAtNC42NzE4NzUgMjQuMDIzNDM4IC01LjU1MDc4MSAyNC41MTU2MjUgLTYuNTkzNzUgQyAyNS4wMDM5MDYgLTcuNjMyODEyIDI1LjQ3NjU2MiAtOC42Nzk2ODggMjUuOTM3NSAtOS43MzQzNzUgQyAyNi4zOTQ1MzEgLTEwLjc5Njg3NSAyNi43NTM5MDYgLTExLjczNDM3NSAyNy4wMTU2MjUgLTEyLjU0Njg3NSBMIDMxLjg0Mzc1IC0xMC41IEMgMzEuMzgyODEyIC05LjY1NjI1IDMwLjg3ODkwNiAtOC43NDIxODggMzAuMzI4MTI1IC03Ljc2NTYyNSBDIDI5Ljc3MzQzOCAtNi43ODUxNTYgMjkuMjIyNjU2IC01LjgzNTkzOCAyOC42NzE4NzUgLTQuOTIxODc1IEMgMjguMTE3MTg4IC00LjAxNTYyNSAyNy42Mjg5MDYgLTMuMjM4MjgxIDI3LjIwMzEyNSAtMi41OTM3NSBaIE0gMTIuODkwNjI1IC0yNy40NTMxMjUgTCAyNi4yODEyNSAtMjcuNDUzMTI1IEMgMjQuOTA2MjUgLTI4LjgxNjQwNiAyMy42MTMyODEgLTMwLjI1MzkwNiAyMi40MDYyNSAtMzEuNzY1NjI1IEMgMjEuMjA3MDMxIC0zMy4yODUxNTYgMjAuMjAzMTI1IC0zNC43NDIxODggMTkuMzkwNjI1IC0zNi4xNDA2MjUgQyAxOC42MDkzNzUgLTM0Ljc0MjE4OCAxNy42NjAxNTYgLTMzLjI4NTE1NiAxNi41NDY4NzUgLTMxLjc2NTYyNSBDIDE1LjQ0MTQwNiAtMzAuMjUzOTA2IDE0LjIyMjY1NiAtMjguODE2NDA2IDEyLjg5MDYyNSAtMjcuNDUzMTI1IFogTSAxMS44NzUgLTIuNTkzNzUgTCAxNi45NTMxMjUgLTIuNTkzNzUgTCAxNi45NTMxMjUgLTEyLjU0Njg3NSBMIDExLjU3ODEyNSAtMTIuNTQ2ODc1IEMgMTIuMDM1MTU2IC0xMS43NjU2MjUgMTIuNTE1NjI1IC0xMC44NjcxODggMTMuMDE1NjI1IC05Ljg1OTM3NSBDIDEzLjUyMzQzOCAtOC44NTkzNzUgMTMuOTg0Mzc1IC03Ljg2NzE4OCAxNC4zOTA2MjUgLTYuODkwNjI1IEMgMTQuNzk2ODc1IC01LjkxMDE1NiAxNS4wNzgxMjUgLTUuMDYyNSAxNS4yMzQzNzUgLTQuMzQzNzUgWiBNIDExLjg3NSAtMi41OTM3NSAiLz48L2c+PC9nPjwvZz48L2c+PC9nPjxnIHRyYW5zZm9ybT0ibWF0cml4KDEsIDAsIDAsIDEsIDMzLCAtMC4wMDAwMDAwMDAwMDAwMDE4ODcpIj48ZyBjbGlwLXBhdGg9InVybCgjMWJiY2E2NzViMSkiPjxnIGZpbGw9IiNmZmJkNTkiIGZpbGwtb3BhY2l0eT0iMSI+PGcgdHJhbnNmb3JtPSJ0cmFuc2xhdGUoMC42NTAxOTIsIDU2LjU0MjE2NikiPjxnPjxwYXRoIGQ9Ik0gMzcuNzY1NjI1IC0yLjQzNzUgTCAzNy43NjU2MjUgMi43ODEyNSBMIDIuNTMxMjUgMi43ODEyNSBMIDIuNTMxMjUgLTIuNDM3NSBMIDE3LjYwOTM3NSAtMi40Mzc1IEwgMTcuNjA5Mzc1IC01Ljk2ODc1IEwgNy43MTg3NSAtNS45Njg3NSBMIDcuNzE4NzUgLTEwLjcwMzEyNSBMIDE3LjYwOTM3NSAtMTAuNzAzMTI1IEwgMTcuNjA5Mzc1IC0xMy43MzQzNzUgTCA5LjY1NjI1IC0xMy43MzQzNzUgQyA5LjEyNSAtMTIuODM1OTM4IDguNTIzNDM4IC0xMS45Mjk2ODggNy44NTkzNzUgLTExLjAxNTYyNSBDIDcuMTkxNDA2IC0xMC4xMDkzNzUgNi41NjI1IC05LjMyMDMxMiA1Ljk2ODc1IC04LjY1NjI1IEwgMS45Mzc1IC0xMi41MzEyNSBDIDIuNjk1MzEyIC0xMy4yNTc4MTIgMy40NzI2NTYgLTE0LjE3OTY4OCA0LjI2NTYyNSAtMTUuMjk2ODc1IEMgNS4wNjY0MDYgLTE2LjQxMDE1NiA1LjgxNjQwNiAtMTcuNTk3NjU2IDYuNTE1NjI1IC0xOC44NTkzNzUgQyA3LjIxMDkzOCAtMjAuMTE3MTg4IDcuNzczNDM4IC0yMS4zNDM3NSA4LjIwMzEyNSAtMjIuNTMxMjUgTCA2LjIxODc1IC0yMi41MzEyNSBMIDYuMjE4NzUgLTQwLjg0Mzc1IEwgMzMuNzgxMjUgLTQwLjg0Mzc1IEwgMzMuNzgxMjUgLTIyLjUzMTI1IEwgMTAuMDQ2ODc1IC0yMi41MzEyNSBMIDEzLjUzMTI1IC0yMS4zOTA2MjUgQyAxMy4zNjMyODEgLTIwLjk2MDkzOCAxMy4xNjQwNjIgLTIwLjUwMzkwNiAxMi45Mzc1IC0yMC4wMTU2MjUgQyAxMi43MDcwMzEgLTE5LjUzNTE1NiAxMi40ODgyODEgLTE5LjA4MjAzMSAxMi4yODEyNSAtMTguNjU2MjUgTCAxNy42MDkzNzUgLTE4LjY1NjI1IEwgMTcuNjA5Mzc1IC0yMS41OTM3NSBMIDIyLjU5Mzc1IC0yMS41OTM3NSBMIDIyLjU5Mzc1IC0xOC42NTYyNSBMIDM1LjMyODEyNSAtMTguNjU2MjUgTCAzNS4zMjgxMjUgLTEzLjczNDM3NSBMIDIyLjU5Mzc1IC0xMy43MzQzNzUgTCAyMi41OTM3NSAtMTAuNzAzMTI1IEwgMzMuMjgxMjUgLTEwLjcwMzEyNSBMIDMzLjI4MTI1IC01Ljk2ODc1IEwgMjIuNTkzNzUgLTUuOTY4NzUgTCAyMi41OTM3NSAtMi40Mzc1IFogTSAxMS4xODc1IC0zMy44NzUgTCAyOC40MDYyNSAtMzMuODc1IEwgMjguNDA2MjUgLTM2LjIxODc1IEwgMTEuMTg3NSAtMzYuMjE4NzUgWiBNIDExLjE4NzUgLTI3LjEwOTM3NSBMIDI4LjQwNjI1IC0yNy4xMDkzNzUgTCAyOC40MDYyNSAtMjkuNTkzNzUgTCAxMS4xODc1IC0yOS41OTM3NSBaIE0gMTEuMTg3NSAtMjcuMTA5Mzc1ICIvPjwvZz48L2c+PC9nPjwvZz48L2c+PGcgY2xpcC1wYXRoPSJ1cmwoI2IyODdjOWU2MmIpIj48cGF0aCBzdHJva2UtbGluZWNhcD0iYnV0dCIgdHJhbnNmb3JtPSJtYXRyaXgoMC43NSwgMCwgMCwgMC43NSwgMS41OTAyMjEsIDguNTYwNzc3KSIgZmlsbD0ibm9uZSIgc3Ryb2tlLWxpbmVqb2luPSJtaXRlciIgZD0iTSAtMC4wMDA1MDIzNTIgMC4wMDIyOTc3MyBMIDk1Ljc0OTUwNSAwLjAwMjI5NzczIEwgOTUuNzQ5NTA1IDc4LjU4MDQyOSBMIC0wLjAwMDUwMjM1MiA3OC41ODA0MjkgWiBNIC0wLjAwMDUwMjM1MiAwLjAwMjI5NzczICIgc3Ryb2tlPSIjZmZiZDU5IiBzdHJva2Utd2lkdGg9IjE0IiBzdHJva2Utb3BhY2l0eT0iMSIgc3Ryb2tlLW1pdGVybGltaXQ9IjQiLz48L2c+PGcgY2xpcC1wYXRoPSJ1cmwoIzQ5Y2IzYjRjOTIpIj48ZyBjbGlwLXBhdGg9InVybCgjNTE0ZDZlNzk3YikiPjxnIHRyYW5zZm9ybT0ibWF0cml4KDEsIDAsIDAsIDEsIDE3LCAxMSkiPjxnIGNsaXAtcGF0aD0idXJsKCNlZWRmYjVjNmVmKSI+PGcgY2xpcC1wYXRoPSJ1cmwoIzZlZTA0MjM3ZGQpIj48ZyBjbGlwLXBhdGg9InVybCgjN2I2OGYwZWUzZCkiPjxwYXRoIGZpbGw9IiNmZmJkNTkiIGQ9Ik0gNy4wNTA3ODEgNi4xNDg0MzggTCAwLjY5OTIxOSA2LjE0ODQzOCBMIDAuNjk5MjE5IDAuMDM5MDYyNSBMIDcuMDUwNzgxIDAuMDM5MDYyNSBaIE0gNy4wNTA3ODEgNi4xNDg0MzggIiBmaWxsLW9wYWNpdHk9IjEiIGZpbGwtcnVsZT0ibm9uemVybyIvPjwvZz48L2c+PC9nPjwvZz48L2c+PC9nPjwvc3ZnPg==" alt="金星"><span>金星</span></div>
         </section>
       </div>
       <div class="stlg-modal" data-role="modal">
         <div class="stlg-modalcard">
           <h2>Token Maker &middot; STL Generator</h2>
           <ol>
-            <li>Sube 1 imagen &rarr; ficha. 2 &rarr; moneda doble. 4/6/8/10/12/20 &rarr; dado autom&aacute;tico.</li>
+            <li>Elige ficha o dado y carga sus im&aacute;genes. En modo ficha, dos im&aacute;genes crean frente y reverso.</li>
             <li>Im&aacute;genes de alto contraste (blanco sobre negro) dan el mejor relieve.</li>
             <li><b>Capas de altura</b> (secc. 5): 2 = logo limpio, 8-16 = fotorrelieve.</li>
             <li><b>Resoluci&oacute;n por cara</b>: m&aacute;s detalle en caras complejas sin subir el peso.</li>
@@ -3779,11 +3799,96 @@ class STLGeneratorApp{
       </div>
       <div class="stlg-tooltip" data-role="tooltip"></div>`;
     this.root.dataset.kind='flat'; this.root.dataset.faces='1';
+    this.organizeWorkbench();
   }
+  organizeWorkbench(){
+    const r=this.root,grid=$('.stlg-grid',r),aside=$('aside.stlg-panel',r),editor=$('section.stlg-panel',r);
+    const bench=document.createElement('section');bench.className='stlg-workbench';
+    bench.innerHTML=`<aside class="stlg-control-dock"><nav class="stlg-worktabs" aria-label="Controles"><button data-workspace="faces">Editar cara</button><button data-workspace="piece">Pieza y bordes</button></nav><div class="stlg-piece-work" data-workpanel="piece"></div><div class="stlg-face-controls" data-workpanel="faces" data-role="face-controls"><div class="stlg-image-actions"><button data-action="replace-current">＋ Imagen de esta cara</button><small data-role="active-image-name">Texto / número</small></div></div></aside><section class="stlg-face-work" aria-label="Vista 2D y selección de caras"><div class="stlg-gallery-head"><div><h2>Cara activa</h2><p data-role="selection-hint"></p></div><div class="stlg-gallery-pages"><button data-action="faces-prev" aria-label="Seis caras anteriores">←</button><span data-role="page-label"></span><button data-action="faces-next" aria-label="Seis caras siguientes">→</button></div></div><div class="stlg-face-gallery" data-role="face-gallery"></div><details class="stlg-group-tools"><summary>Edición en grupo · <span data-role="group-count">1 cara</span></summary><div class="stlg-batchbar"><button data-action="select-page">Seleccionar estas caras</button><button data-action="select-one">Solo la activa</button><button data-action="copy-face" title="Copia posición, procesamiento y resolución; conserva el contenido de cada cara">Copiar ajustes al resto</button></div><p class="stlg-batch-note"></p></details><div class="stlg-face-editor"><div data-role="face-visual"></div></div><p class="stlg-drop-hint">Arrastra una imagen para esta cara, o varias para cargar el conjunto.</p></section>`;
+    grid.insertBefore(bench,aside);
+    const piece=$('[data-workpanel="piece"]',r),controls=$('[data-role="face-controls"]',r),visual=$('[data-role="face-visual"]',r);
+    piece.append($('#sec-type',r),$('#sec-shape3d',r));
+    const preview=editor.children[0],placement=editor.children[1];
+    $('[data-role="face-text"]',r).setAttribute('aria-label','Texto o número de la cara activa');
+    visual.append(preview);
+    controls.append($('#sec-content',r),placement,$('#sec-process',r));
+    placement.classList.add('stlg-placement');placement.querySelector('h2').textContent='Posición y escala';
+    const upload=$('#sec-upload',r);upload.hidden=true;bench.append(upload);
+    $('.stlg-image-actions',r).append($('[data-role="dice-suggestion"]',r));
+    const importButton=$('[data-action="pick-files"]',r);importButton.textContent='＋ Importar imágenes';importButton.title='Carga varias caras en orden. Para una sola cara, usa Imagen de esta cara.';$('.stlg-head-actions',r).prepend(importButton);
+    const processBody=$('#sec-process .stlg-sec-body',r);processBody.insertAdjacentHTML('afterbegin','<button class="stlg-reset" data-action="reset-processing" title="Reinicia filtros y acabado; conserva imagen, posición y resolución">↺ Reiniciar procesamiento</button>');
+    const compare=document.createElement('label');compare.className='stlg-compare-toggle';compare.innerHTML='<input type="checkbox" data-role="compare-original"> Comparar con original';preview.querySelector('h2').textContent='Resultado de la cara';preview.insertBefore(compare,preview.querySelector('.stlg-preview2d'));
+    compare.querySelector('input').onchange=e=>preview.classList.toggle('show-original',e.target.checked);
+    $('#sec-face',r).parentElement.classList.add('stlg-hidden');
+    // Keep legacy face navigation mounted for integrations, but out of the layout.
+    bench.append($('#sec-face',r).parentElement);aside.remove();editor.remove();
+    const geometry=$('[data-model="reconstruction"]',r).closest('details');controls.append(geometry);
+    const curve=$('[data-role="curve-control"]',r);geometry.querySelector('.stlg-disc-body').prepend(curve);
+    const rounded=$('[data-model="shapeBevel"]',r).closest('details');
+    rounded.querySelector('summary').lastChild.textContent=' Bordes de la pieza';
+    rounded.querySelector('.stlg-disc-body').insertAdjacentHTML('beforeend',`<div class="stlg-ctrl"><div class="stlg-lr"><label for="${this.root.id||'stlg'}-segments">Segmentos de curva</label><output data-out="shapeBevelSegments">1</output></div><input id="${this.root.id||'stlg'}-segments" data-model="shapeBevelSegments" type="range" min="1" max="12" step="1" value="1"></div><p class="stlg-help">1 = chaflán plano. De 2 a 12 = borde curvado con más segmentos reales en el STL.</p>`);
+    $('[data-model="shapeBevel"]',r).step='0.1';
+    $('[data-model="thickness"]',r).closest('.stlg-ctrl').classList.add('only-flat');
+    $('[data-model="borderEnabled"]',r).closest('details').classList.add('only-flat');
+    $all(r,'[data-workspace]').forEach(b=>b.addEventListener('click',()=>{this.workspace=b.dataset.workspace;this.syncWorkspace();}));
+    $('[data-action="faces-prev"]',r).onclick=()=>this.changeFacePage(-1);
+    $('[data-action="faces-next"]',r).onclick=()=>this.changeFacePage(1);
+    $('[data-action="select-page"]',r).onclick=()=>{this.faceSelection=new Set(this.visibleFaceIndices());if(!this.faceSelection.has(this.state.selectedFace))this.state.selectedFace=this.visibleFaceIndices()[0];this.syncAll();};
+    $('[data-action="select-one"]',r).onclick=()=>{this.faceSelection=new Set([this.state.selectedFace]);this.facePage=Math.floor(this.state.selectedFace/6);this.syncAll();};
+    $('[data-action="copy-face"]',r).onclick=()=>this.copyFaceSettings();
+    $('[data-action="reset-processing"]',r).onclick=()=>this.resetFaceProcessing();
+    $('[data-action="replace-current"]',r).onclick=()=>{this.replaceTarget=this.state.selectedFace;$('[data-role="file"]',r).click();};
+    this.workbenchEvents=new AbortController();
+    r.addEventListener('dragover',e=>{if(Array.from(e.dataTransfer?.types||[]).includes('Files')){e.preventDefault();r.classList.add('stlg-file-over');}},{signal:this.workbenchEvents.signal});
+    r.addEventListener('dragleave',e=>{if(!r.contains(e.relatedTarget))r.classList.remove('stlg-file-over');},{signal:this.workbenchEvents.signal});
+    r.addEventListener('drop',e=>{const files=Array.from(e.dataTransfer?.files||[]).filter(f=>/^image\//.test(f.type)||/\.(png|jpe?g|webp|svg)$/i.test(f.name));if(!files.length)return;e.preventDefault();r.classList.remove('stlg-file-over');this.replaceTarget=files.length===1?this.state.selectedFace:null;this.loadFiles(files);},{signal:this.workbenchEvents.signal});
+  }
+  syncWorkspace(){
+    $all(this.root,'[data-workpanel]').forEach(el=>el.hidden=el.dataset.workpanel!==this.workspace);
+    $all(this.root,'[data-workspace]').forEach(el=>{el.classList.toggle('active',el.dataset.workspace===this.workspace);el.setAttribute('aria-pressed',String(el.dataset.workspace===this.workspace));});
+  }
+  editingFaces(){
+    this.faceSelection=new Set([...this.faceSelection].filter(i=>i>=0&&i<this.state.faces.length));
+    if(!this.faceSelection.has(this.state.selectedFace))this.faceSelection=new Set([this.state.selectedFace]);
+    return [...this.faceSelection].map(i=>this.state.faces[i]);
+  }
+  visibleFaceIndices(){return Array.from({length:Math.min(6,this.state.faces.length-this.facePage*6)},(_,i)=>this.facePage*6+i);}
+  changeFacePage(delta){this.facePage=Math.max(0,Math.min(Math.ceil(this.state.faces.length/6)-1,this.facePage+delta));this.renderFaceGallery();}
+  renderFaceGallery(){
+    const r=this.root,box=$('[data-role="face-gallery"]',r);if(!box)return;
+    const selected=this.editingFaces();this.facePage=Math.max(0,Math.min(Math.ceil(this.state.faces.length/6)-1,this.facePage));
+    const ids=this.visibleFaceIndices();box.replaceChildren();
+    $('[data-role="page-label"]',r).textContent=`${ids[0]+1}–${ids.at(-1)+1} / ${this.state.faces.length}`;
+    $('[data-action="faces-prev"]',r).disabled=this.facePage===0;$('[data-action="faces-next"]',r).disabled=ids.at(-1)===this.state.faces.length-1;
+    $('[data-role="selection-hint"]',r).textContent=`${selected.length===1?'Cara '+(this.state.selectedFace+1):selected.length+' seleccionadas · activa '+(this.state.selectedFace+1)}`;
+    $('[data-role="group-count"]',r).textContent=selected.length+' cara'+(selected.length>1?'s':'');
+    $('[data-role="active-image-name"]',r).textContent=this.face().sourceType==='image'?(this.face().imageLabel||'Imagen cargada'):'Texto, icono o imagen · cara '+(this.state.selectedFace+1);
+    $('.stlg-batch-note',r).textContent=selected.length>1?'Se muestran los valores de la cara activa. Cada ajuste que cambies se aplica a las caras marcadas; el contenido se edita solo en la activa.':'Marca hasta 6 caras para ajustar juntas. Copiar conserva el contenido; reiniciar conserva la posición.';
+    $('#sec-content .stlg-sec-title',r).textContent=`Contenido · cara ${this.state.selectedFace+1}`;
+    $('#sec-process .stlg-sec-title',r).textContent=`Procesamiento · ${selected.length===1?'cara '+(this.state.selectedFace+1):selected.length+' caras'}`;
+    $('[data-action="copy-face"]',r).disabled=this.state.faces.length<2;
+    for(const i of ids){const f=this.state.faces[i],card=document.createElement('article');card.className='stlg-face-tile';card.classList.toggle('selected',this.faceSelection.has(i));card.classList.toggle('current',i===this.state.selectedFace);
+     const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.checked=this.faceSelection.has(i);check.setAttribute('aria-label',`Editar cara ${i+1} en grupo`);label.append(check,document.createTextNode(` Cara ${i+1}`));
+     check.onchange=()=>{if(check.checked){if(this.faceSelection.size>=6){check.checked=false;this.setStatus('Selecciona hasta 6 caras','warn');return;}this.faceSelection.add(i);}else{this.faceSelection.delete(i);if(!this.faceSelection.size)this.faceSelection.add(i);if(!this.faceSelection.has(this.state.selectedFace))this.state.selectedFace=[...this.faceSelection][0];}this.syncAll();};
+     const button=document.createElement('button');button.className='stlg-face-open';button.setAttribute('aria-label',`Abrir cara ${i+1}`);button.setAttribute('aria-pressed',String(i===this.state.selectedFace));button.textContent=String(i+1);button.title=f.sourceType==='image'?(f.imageLabel||'Imagen'):f.text||f.icon||'Sin diseño';button.onclick=()=>{this.state.selectedFace=i;if(!this.faceSelection.has(i))this.faceSelection=new Set([i]);this.workspace='faces';this.syncAll();};
+     label.replaceChildren(check);card.append(button,label);box.append(card);
+    }
+    this.syncWorkspace();
+  }
+  copyFaceSettings(){
+    const source=this.face(),processing={...source.processing},effective=this.faceOptions(source),options=Object.fromEntries(Object.keys(FACE_RELIEF_DEFAULTS).map(k=>[k,effective[k]]));
+    for(const f of this.state.faces){if(f===source)continue;for(const key of FACE_PLACEMENT_KEYS)f[key]=source[key];f.processing={...processing};f.reliefOptions={...options};}
+    this.syncAll();this.buildPreviewSoon();this.setStatus('Ajustes copiados a las demás caras','ok');
+  }
+  resetFaceProcessing(){
+    for(const f of this.editingFaces()){f.processing={...newFace(0).processing};if(f.sourceType==='image')applyImageProcessingDefaults(f);f.reliefOptions={...FACE_RELIEF_DEFAULTS};}
+    this.syncAll();this.buildPreviewSoon();this.setStatus('Procesamiento reiniciado','ok');
+  }
+  faceOptions(face=this.face()){return {...this.state.params,...face.reliefOptions};}
   bind(){
     const r=this.root;
     try{ this.viewer = new Viewer3D($(r,'[data-role="gl"]')); }catch(e){ this.setStatus('WebGL no disponible','bad'); }
-    $(r,'[data-action="pick-files"]').addEventListener('click', e=>{ e.preventDefault(); $(r,'[data-role="file"]').click(); });
+    $(r,'[data-action="pick-files"]').addEventListener('click', e=>{ e.preventDefault();this.replaceTarget=null; $(r,'[data-role="file"]').click(); });
     $(r,'[data-role="file"]').addEventListener('change', e=>this.loadFiles(Array.from(e.target.files||[])));
     $(r,'[data-action="replace-one"]').addEventListener('click',()=>{ this.replaceTarget=this.state.selectedFace; $(r,'[data-role="file"]').click(); });
     const drop=$(r,'[data-role="drop"]');
@@ -3792,25 +3897,28 @@ class STLGeneratorApp{
     drop.addEventListener('drop',e=>this.loadFiles(Array.from(e.dataTransfer.files||[]).filter(f=>/^image\//.test(f.type)||/\.(png|jpe?g|webp|svg)$/i.test(f.name||''))));
     $(r,'[data-action="kind-flat"]').addEventListener('click',()=>this.setKind('flat'));
     $(r,'[data-action="kind-dice"]').addEventListener('click',()=>this.setKind('dice'));
-    $(r,'[data-action="accept-dice"]').addEventListener('click',()=>this.setKind('dice'));
+    $(r,'[data-action="accept-dice"]').addEventListener('click',()=>{this.setKind('dice');this.applyImagesToFlow(this.loadedImages);this.syncAll();this.buildPreviewSoon();});
     $(r,'[data-role="dice-select"]').addEventListener('change',e=>{ this.state.pieceType=e.target.value; this.ensureFaceCount(); this.syncAll(); this.buildPreviewSoon(); });
     $(r,'[data-role="shape-select"]').addEventListener('change',e=>{ this.state.flatShape=e.target.value; this.syncAll(); this.buildPreviewSoon(); });
     $all(r,'[data-action^="source-"]').forEach(b=>b.addEventListener('click',()=>this.setSource(b.dataset.action.replace('source-',''))));
     $(r,'[data-role="face-text"]').addEventListener('input',e=>{ const f=this.face(); f.text=e.target.value; f.sourceType='text'; this.syncSourceButtons(); this.draw2D(); this.buildPreviewSoon(); });
     $(r,'[data-role="icon-select"]').addEventListener('change',e=>{ const f=this.face(); f.icon=e.target.value; f.sourceType='icon'; this.syncSourceButtons(); this.draw2D(); this.buildPreviewSoon(); });
     $(r,'[data-action="number-all"]').addEventListener('click',()=>{ this.state.faces.forEach((f,i)=>{f.sourceType='text';f.text=String(i+1);}); this.syncAll(); this.buildPreviewSoon(); });
-    $(r,'[data-action="clear-face"]').addEventListener('click',()=>{ this.showConfirm(CONFIRM_CLEAR_MSG,()=>{ const idx=this.state.selectedFace; this.state.faces[idx]=newFace(idx); this.syncAll(); this.buildPreviewSoon(); }); });
-    $all(r,'[data-param]').forEach(inp=>inp.addEventListener('input',()=>{ const f=this.face(); const k=inp.dataset.param; f.processing[k]=inp.type==='checkbox'?inp.checked:Number(inp.value); this.syncOutputs(); this.syncVisibility(); this.draw2D(); this.buildPreviewSoon(); }));
-    $all(r,'[data-face]').forEach(inp=>inp.addEventListener('input',()=>{ const f=this.face(); const k=inp.dataset.face; if(k==='scale') f.scale=Number(inp.value)/100; else if(k==='offsetX'||k==='offsetY') f[k]=Number(inp.value)/100; else f[k]=Number(inp.value); this.syncOutputs(); this.draw2D(); this.buildPreviewSoon(); }));
-    $all(r,'[data-facecheck]').forEach(inp=>inp.addEventListener('input',()=>{ const f=this.face(); f[inp.dataset.facecheck]=inp.checked; this.syncCurrentFaceControls(); this.draw2D(); this.buildPreviewSoon(); }));
-    $all(r,'[data-model]').forEach(inp=>inp.addEventListener('input',()=>{ const k=inp.dataset.model; const v=inp.type==='checkbox'?inp.checked:(inp.tagName==='SELECT'?inp.value:Number(inp.value)); if(k==='thickness'||k==='borderWidth') this.state.params[k]=v/10; else if(k==='relief'||k==='borderHeight') this.state.params[k]=v/100; else this.state.params[k]=v; if(k==='detailRes'){ this.state.params.previewRes=v; this.state.params.exportRes=v; }
+    $(r,'[data-action="clear-face"]').addEventListener('click',()=>{ const idx=this.state.selectedFace; this.state.faces[idx]=Object.assign(newFace(idx),{sourceType:'empty',text:''}); this.syncAll(); this.buildPreviewSoon(); });
+    $all(r,'[data-param]').forEach(inp=>inp.addEventListener('input',()=>{const k=inp.dataset.param;for(const f of this.editingFaces())f.processing[k]=inp.type==='checkbox'?inp.checked:Number(inp.value);this.syncOutputs();this.syncVisibility();this.draw2D();this.buildPreviewSoon();}));
+    $all(r,'[data-face]').forEach(inp=>inp.addEventListener('input',()=>{const k=inp.dataset.face;for(const f of this.editingFaces())f[k]=Number(inp.value)/(['scale','offsetX','offsetY'].includes(k)?100:1);this.syncOutputs();this.draw2D();this.buildPreviewSoon();}));
+    $all(r,'[data-facecheck]').forEach(inp=>inp.addEventListener('input',()=>{for(const f of this.editingFaces())f[inp.dataset.facecheck]=inp.checked;this.syncCurrentFaceControls();this.draw2D();this.buildPreviewSoon();}));
+    $all(r,'[data-model]').forEach(inp=>inp.addEventListener('input',()=>{ const k=inp.dataset.model; const v=inp.type==='checkbox'?inp.checked:(inp.tagName==='SELECT'?inp.value:Number(inp.value)); if(k in FACE_RELIEF_DEFAULTS){for(const f of this.editingFaces())f.reliefOptions={...f.reliefOptions,[k]:v};}else if(k==='thickness'||k==='borderWidth') this.state.params[k]=v/10; else if(k==='relief'||k==='borderHeight') this.state.params[k]=v/100; else this.state.params[k]=v; if(k==='detailRes'){ this.state.params.previewRes=v; this.state.params.exportRes=v; }
       if(k==='binaryProfile'){
-        const f=this.face();
-        if(f&&f.processing){ f.processing.levels=2; f.processing.blend=0; }
+        for(const f of this.editingFaces()){f.processing.levels=2;f.processing.blend=0;}
       }
       this.syncOutputs(); this.syncVisibility(); this.syncCurrentFaceControls(); this.draw2D(); this.buildPreviewSoon(); }));
     $all(r,'[data-view]').forEach(t=>t.addEventListener('click',()=>{ this.view=t.dataset.view; $all(r,'[data-view]').forEach(x=>x.classList.toggle('active',x===t)); this.draw2D(); }));
     $(r,'[data-action="export"]').addEventListener('click',()=>this.exportSTL());
+    $('[data-action="project-save"]',r).addEventListener('click',()=>this.saveProject());
+    $('[data-action="project-open"]',r).addEventListener('click',()=>$('[data-role="project-file"]',r).click());
+    $('[data-role="project-file"]',r).addEventListener('change',async e=>{const file=e.target.files[0];if(file)try{await this.openProject(JSON.parse(await file.text()));}catch(error){this.setStatus('Proyecto no válido','bad');$('[data-role="status-line"]',r).textContent=error.message;}e.target.value='';});
+    $('[data-action="undo"]',r).addEventListener('click',()=>this.travelHistory(-1));$('[data-action="redo"]',r).addEventListener('click',()=>this.travelHistory(1));
     $(r,'[data-action="help"]').addEventListener('click',()=>$(r,'[data-role="modal"]').classList.add('open'));
     $(r,'[data-action="close-help"]').addEventListener('click',()=>$(r,'[data-role="modal"]').classList.remove('open'));
     $(r,'[data-role="modal"]').addEventListener('click',e=>{ if(e.target.dataset.role==='modal') e.currentTarget.classList.remove('open'); });
@@ -3820,7 +3928,7 @@ class STLGeneratorApp{
     this._tooltipEl=$(r,'[data-role="tooltip"]');
     r.addEventListener('mouseenter',e=>{
       const b=e.target.closest('.stlg-info-btn'); if(!b||!this._tooltipEl) return;
-      const tips={"brightness": "Aclara (+) u oscurece (\u2212) toda la imagen. Ajusta esto primero si el relieve se ve plano.", "contrast": "Amplifica la diferencia entre tonos. M\u00e1s contraste = bordes m\u00e1s n\u00edtidos en el 3D.", "gamma": "Curva de luz media. Menos de 1.0 aclara medios tonos; m\u00e1s de 1.0 los oscurece.", "levels": "Capas de altura: 2 = logo limpio, 8-16 = fotorrelieve detallado.", "blackVoid": "Los p\u00edxeles negros se eliminan del modelo. Ideal para logos con fondo negro.", "invert": "Intercambia qu\u00e9 queda elevado y qu\u00e9 hundido. Ideal para sellos o moldes.", "flatten": "Comprime los tonos medios. Reduce variedad de alturas en im\u00e1genes contrastadas.", "blend": "Mezcla las capas discretas con un gradiente suave entre alturas.", "noise": "Promedia p\u00edxeles vecinos. \u00datil en fotograf\u00edas con ruido o JPG comprimidos.", "threshold": "Umbral de negro: cu\u00e1nta oscuridad es 'suficiente vac\u00edo'. Sube si quedan manchas.", "scale": "Escala el contenido dentro de la cara. No altera el tama\u00f1o f\u00edsico de la pieza.", "rotation": "Rota el contenido dentro de la cara, en grados.", "offsetX": "Desplaza horizontalmente. -1 = extremo izquierdo, +1 = extremo derecho.", "offsetY": "Desplaza verticalmente dentro de la cara.", "diameter": "Tama\u00f1o exterior de la pieza en mil\u00edmetros.", "thickness": "Grosor total de la base de la pieza en mil\u00edmetros.", "relief": "Altura m\u00e1xima del relieve sobre la base en mm. En modo enterrado: profundidad.", "reliefMode": "Elevado: el dise\u00f1o sobresale. Enterrado: crea una cavidad en la base.", "curve": "Perfil de curvatura del relieve: 0% plano, 100% domo pronunciado.", "contourSmooth": "Suaviza los bordes del contorno vectorial. Menos dientes de sierra.", "detailPreserve": "Protege detalles peque\u00f1os durante la simplificaci\u00f3n de contornos.", "cornerPreserve": "Mantiene esquinas afiladas durante el suavizado. 0% = todo redondeado.", "planarOptimize": "Reduce pol\u00edgonos en zonas planas. M\u00e1s alto = malla m\u00e1s ligera.", "bevel": "Bisel suave en el borde del relieve. 0% arista viva, 100% bisel completo.", "detailRes": "Resoluci\u00f3n global de la grilla de voxels. Controla calidad y peso del STL.", "minRes": "Resoluci\u00f3n m\u00ednima garantizada aunque se supere el l\u00edmite de tri\u00e1ngulos.", "maxRes": "Resoluci\u00f3n m\u00e1xima. Limita el tama\u00f1o del archivo STL resultante.", "maxTriangles": "L\u00edmite de tri\u00e1ngulos antes de reducir resoluci\u00f3n autom\u00e1ticamente.", "borderWidth": "Ancho del borde decorativo exterior en mil\u00edmetros.", "borderHeight": "Altura del borde exterior sobre la base en mil\u00edmetros.", "binaryProfile": "Perfil en modo 2 niveles: Paso = pared vertical; Biselado/Curva = transici\u00f3n suave.", "bevelWidth": "Ancho de la zona de transici\u00f3n en modos Biselado y Curva suave.", "engraveTopBand": "Solo graba las luces m\u00e1s intensas. Modo avanzado para fotograf\u00edas.", "reconstruction": "Vectoriza los contornos antes de extruir. Elimina dientes de sierra.", "borderEnabled": "A\u00f1ade un reborde decorativo elevado alrededor del per\u00edmetro.", "shapeBevel": "Suaviza las aristas vivas del modelo. Recomendado en dados. 0 = aristas perfectas.", "faceDetailRes": "Resoluci\u00f3n de imagen para ESTA cara. M\u00e1s detalle sin subir el peso global."};
+      const tips={"brightness": "Aclara (+) u oscurece (\u2212) toda la imagen. Ajusta esto primero si el relieve se ve plano.", "contrast": "Amplifica la diferencia entre tonos. M\u00e1s contraste = bordes m\u00e1s n\u00edtidos en el 3D.", "gamma": "Curva de luz media. Menos de 1.0 oscurece medios tonos; m\u00e1s de 1.0 los aclara.", "levels": "Capas de altura: 2 = logo limpio, 8-16 = fotorrelieve detallado.", "blackVoid": "Los p\u00edxeles negros se eliminan del modelo. Ideal para logos con fondo negro.", "invert": "Intercambia qu\u00e9 queda elevado y qu\u00e9 hundido. Ideal para sellos o moldes.", "flatten": "Comprime los tonos medios. Reduce variedad de alturas en im\u00e1genes contrastadas.", "blend": "Mezcla las capas discretas con un gradiente suave entre alturas.", "noise": "Promedia p\u00edxeles vecinos. \u00datil en fotograf\u00edas con ruido o JPG comprimidos.", "threshold": "Umbral de negro: cu\u00e1nta oscuridad es 'suficiente vac\u00edo'. Sube si quedan manchas.", "scale": "Escala el contenido dentro de la cara. No altera el tama\u00f1o f\u00edsico de la pieza.", "rotation": "Rota el contenido dentro de la cara, en grados.", "offsetX": "Desplaza horizontalmente. -1 = extremo izquierdo, +1 = extremo derecho.", "offsetY": "Desplaza verticalmente dentro de la cara.", "diameter": "Tama\u00f1o exterior de la pieza en mil\u00edmetros.", "thickness": "Grosor total de la base de la pieza en mil\u00edmetros.", "relief": "Altura m\u00e1xima del relieve sobre la base en mm. En modo enterrado: profundidad.", "reliefMode": "Elevado: el dise\u00f1o sobresale. Enterrado: crea una cavidad en la base.", "curve": "Suaviza las variaciones de altura en superficies con degradados.", "contourSmooth": "Suaviza los bordes del contorno vectorial. Menos dientes de sierra.", "detailPreserve": "Protege detalles peque\u00f1os durante la simplificaci\u00f3n de contornos.", "cornerPreserve": "Mantiene esquinas afiladas durante el suavizado. 0% = todo redondeado.", "planarOptimize": "Reduce pol\u00edgonos en zonas planas. M\u00e1s alto = malla m\u00e1s ligera.", "bevel": "Bisel suave en el borde del relieve. 0% arista viva, 100% bisel completo.", "detailRes": "Muestras solicitadas por lado para reconstruir contornos o alturas. La resolución efectiva se informa al construir.", "minRes": "M\u00ednimo solicitado para la resoluci\u00f3n global. El presupuesto de superficies continuas puede limitarlo.", "maxRes": "M\u00e1ximo solicitado para la resoluci\u00f3n global; una cara puede usar su propio ajuste.", "maxTriangles": "Presupuesto para superficies continuas. Los contornos pueden superarlo; se informa sin borrar detalles.", "borderWidth": "Ancho del borde decorativo exterior en mil\u00edmetros.", "borderHeight": "Altura del borde exterior sobre la base en mil\u00edmetros.", "binaryProfile": "Perfil en modo 2 niveles: Paso = pared vertical; Biselado/Curva = transici\u00f3n suave.", "bevelWidth": "Ancho de la zona de transici\u00f3n en modos Biselado y Curva suave.", "engraveTopBand": "Solo graba las luces m\u00e1s intensas. Modo avanzado para fotograf\u00edas.", "reconstruction": "Vectoriza los contornos antes de extruir. Elimina dientes de sierra.", "borderEnabled": "A\u00f1ade un reborde decorativo elevado alrededor del per\u00edmetro.", "shapeBevel": "Construye un chaflán geométrico en la base. La anchura se limita al espacio disponible.", "faceDetailRes": "Resolución solicitada para esta cara; la superficie continua también respeta el presupuesto geométrico."};
       const tip=tips[b.dataset.info]; if(!tip) return;
       this._tooltipEl.textContent=tip; this._tooltipEl.classList.add('visible');
       const rc=b.getBoundingClientRect();
@@ -3838,7 +3946,7 @@ class STLGeneratorApp{
     if(_cfOkEl) _cfOkEl.addEventListener('click',()=>this.closeConfirm(true));
 
     // Section collapse
-    $all(r,'[data-collapse]').forEach(btn=>btn.addEventListener('click',()=>{ const s=document.getElementById(btn.dataset.collapse); if(s) s.classList.toggle('collapsed'); }));
+    $all(r,'[data-collapse]').forEach(btn=>btn.addEventListener('click',()=>{ const s=r.querySelector('#'+CSS.escape(btn.dataset.collapse)); if(s) s.classList.toggle('collapsed'); }));
 
     // Live 3D toggle
     const _liveTog=$(r,'[data-role="preview-toggle"]');
@@ -3868,10 +3976,14 @@ class STLGeneratorApp{
       if(_frToggle.checked){ f.faceDetailRes=_frSlider?Number(_frSlider.value):1024; if(_frCtrl) _frCtrl.classList.remove('stlg-hidden'); }
       else { f.faceDetailRes=0; if(_frCtrl) _frCtrl.classList.add('stlg-hidden'); }
       if(_frOut) _frOut.textContent=f.faceDetailRes?f.faceDetailRes+'px':'global';
+      for(const target of this.editingFaces())target.faceDetailRes=f.faceDetailRes;
+      this.draw2D();this.buildPreviewSoon();
     });
     if(_frSlider) _frSlider.addEventListener('input',()=>{
       const f=this.face(); f.faceDetailRes=Number(_frSlider.value);
       if(_frOut) _frOut.textContent=f.faceDetailRes+'px';
+      for(const target of this.editingFaces())target.faceDetailRes=f.faceDetailRes;
+      this.draw2D();this.buildPreviewSoon();
       updateRangeTrack(_frSlider);
     });
 
@@ -3895,6 +4007,7 @@ class STLGeneratorApp{
     const r=this.root;
     const actions={
       'view-iso':()=>this.viewer?.setView('iso'),'view-front':()=>this.viewer?.setView('front'),'view-back':()=>this.viewer?.setView('back'),'view-side':()=>this.viewer?.setView('side'),'view-center':()=>this.viewer?.center(),
+      'view-face':()=>this.viewer?.setFaceView(window.TokenGeometry?.descriptors(this.state).faces[this.state.selectedFace]),
       'wire':(b)=>{ if(this.viewer){this.viewer.wire=!this.viewer.wire;b.classList.toggle('active',this.viewer.wire);}},
       'auto':(b)=>{ if(this.viewer){this.viewer.auto=!this.viewer.auto;b.classList.toggle('active',this.viewer.auto);}},
       'mode-material':(b)=>{ if(this.viewer)this.viewer.mode=0; this.toggleModeButton(b);},
@@ -3925,15 +4038,14 @@ class STLGeneratorApp{
       this.applyImagesToFlow(images);
       this.renderThumbs();
     }
-    this.syncAll(); this.buildPreviewSoon(60); this.setStatus(errors.length?'Imágenes cargadas con advertencias':'Imágenes cargadas',errors.length?'warn':'ok');
+    this.workspace='faces';this.syncAll(); this.buildPreviewSoon(60); this.setStatus(errors.length?'Imágenes cargadas con advertencias':'Imágenes cargadas',errors.length?'warn':'ok');
     if(errors.length){ const line=$(this.root,'[data-role="status-line"]'); if(line) line.textContent='Archivos omitidos: '+errors.join(' · '); }
     const inp=$(this.root,'[data-role="file"]'); if(inp) inp.value='';
   }
-  loadImage(file){ return new Promise((resolve,reject)=>{ const url=URL.createObjectURL(file); const img=new Image(); img.onload=()=>{ URL.revokeObjectURL(url); resolve(img); }; img.onerror=reject; img.src=url; }); }
+  loadImage(file){ return new Promise((resolve,reject)=>{ const url=URL.createObjectURL(file); const img=new Image(); img.onload=()=>{ URL.revokeObjectURL(url); resolve(img); }; img.onerror=e=>{URL.revokeObjectURL(url);reject(e);}; img.src=url; }); }
   applyImagesToFlow(images){
     const n=images.length;
-    if(this.state.kind==='dice') this.state.pieceType=defaultDiceTypeForCount(n);
-    else { this.state.flatSides = n>=2 ? 2 : 1; this.state.pieceType='coin'; }
+    if(this.state.kind!=='dice'){ this.state.flatSides = n>=2 ? 2 : 1; this.state.pieceType='coin'; }
     this.ensureFaceCount();
     const max=this.state.kind==='dice' ? this.state.faces.length : Math.min(this.state.faces.length, 2);
     for(let i=0;i<max;i++){
@@ -3953,15 +4065,14 @@ class STLGeneratorApp{
     }else{
       this.state.pieceType='coin'; this.state.flatSides=this.loadedImages.length>=2?2:1;
     }
-    this.applyImagesToFlow(this.loadedImages);
     this.syncAll(); this.buildPreviewSoon();
   }
   ensureFaceCount(){
     const target=faceCountForState(this.state);
     const current=this.state.faces;
-    while(current.length<target) current.push(newFace(current.length));
-    if(current.length>target) current.length=target;
-    current.forEach((f,i)=>{ f.index=i; if(!f.text) f.text=String(i+1); });
+    while(current.length<target) current.push(this.faceReserve?.[current.length]||newFace(current.length));
+    if(current.length>target){this.faceReserve=(this.faceReserve||[]);for(let i=target;i<current.length;i++)this.faceReserve[i]=current[i];current.length=target;}
+    current.forEach((f,i)=>{ f.index=i; });
     this.state.selectedFace=Math.min(this.state.selectedFace,target-1);
   }
   face(){ return this.state.faces[this.state.selectedFace] || this.state.faces[0]; }
@@ -3980,15 +4091,14 @@ class STLGeneratorApp{
     if(rw) rw.classList.toggle('stlg-hidden',!rect); if(rh) rh.classList.toggle('stlg-hidden',!rect);
     $('[data-role="shape-select"]',r).value=s.flatShape; $('[data-role="dice-select"]',r).value=s.pieceType;
     const locked=$('[data-role="dice-locked"]',r); const ds=$('[data-role="dice-select"]',r);
-    const exact=supportedDiceFromImageCount(this.loadedImages.length);
-    if(s.kind==='dice' && this.loadedImages.length && exact){ locked.textContent=`Detecté ${this.loadedImages.length} imágenes: se usa ${DICE_LABELS[exact]}.`; ds.classList.add('stlg-hidden'); }
-    else { locked.textContent='Sin imágenes exactas puedes elegir el dado y usar números, texto o iconos.'; ds.classList.remove('stlg-hidden'); }
-    const face=this.face(), binary=(face?.processing?.levels||4)===2, profile=s.params.binaryProfile||'step';
+    locked.textContent='Elige el dado; cada cara admite su propio contenido.'; ds.classList.remove('stlg-hidden');
+    const face=this.face(), binary=(face?.processing?.levels||4)===2, profile=this.faceOptions().binaryProfile||'step';
     const binaryEligible=!!face && face.sourceType==='image';
     const binaryBox=$('[data-role="binary-profile-box"]',r),curveControl=$('[data-role="curve-control"]',r),bevelCtrl=$('[data-role="bevel-width-ctrl"]',r);
     if(binaryBox) binaryBox.classList.toggle('stlg-hidden',!binaryEligible);
     if(curveControl) curveControl.classList.toggle('stlg-hidden',binaryEligible&&binary&&profile!=='step'?true:binary);
     if(bevelCtrl) bevelCtrl.classList.toggle('stlg-hidden',!binaryEligible||profile==='step');
+    const reliefBevel=$('[data-model="bevel"]',r);reliefBevel.disabled=!binary;reliefBevel.title=binary?'Bisel del relieve de dos niveles':'Selecciona 2 capas de altura para usar este bisel';
     this.syncDiceSuggestion();
   }
   syncDiceSuggestion(){
@@ -3997,23 +4107,26 @@ class STLGeneratorApp{
     else box.classList.remove('open');
   }
   syncFaceList(){
+    this.editingFaces();this.renderFaceGallery();
     const box=$('[data-role="faces"]',this.root); box.innerHTML='';
     const total=faceCountForState(this.state), isDice=this.state.kind==='dice';
-    this.state.faces.forEach((f,i)=>{ const b=document.createElement('button'); b.className='stlg-face'; b.textContent=isDice?String(i+1):(total===2?(i===0?'A':'B'):String(i+1)); b.title=friendlyFaceName(i,total,isDice); b.classList.toggle('active',i===this.state.selectedFace); b.classList.toggle('ready',!!(f.image||f.text||f.icon)); b.addEventListener('click',()=>{ this.state.selectedFace=i; this.syncAll(); }); box.appendChild(b); });
+    this.state.faces.forEach((f,i)=>{ const b=document.createElement('button'); b.className='stlg-face'; b.textContent=isDice?String(i+1):(total===2?(i===0?'A':'B'):String(i+1)); b.title=friendlyFaceName(i,total,isDice); b.classList.toggle('active',i===this.state.selectedFace); b.classList.toggle('ready',f.sourceType!=='empty'&&!!(f.image||f.text||f.icon)); b.addEventListener('click',()=>{ this.state.selectedFace=i; this.syncAll(); }); box.appendChild(b); });
     $('[data-role="face-hint"]',this.root).textContent=isDice?`Editando ${DICE_LABELS[this.state.pieceType]}: ${total} caras.`:`Editando ${total===2?'frente y reverso':'una cara'}.`;
   }
   syncCurrentFaceControls(){
     const f=this.face(), r=this.root;
+    const toggle=$('[data-role="face-res-toggle"]',r),slider=$('[data-role="face-res-slider"]',r),output=$('[data-role="face-res-out"]',r),control=$('[data-role="face-res-ctrl"]',r);
+    if(toggle)toggle.checked=!!f.faceDetailRes;if(slider)slider.value=f.faceDetailRes||1024;if(output)output.textContent=f.faceDetailRes?f.faceDetailRes+'px':'global';if(control)control.classList.toggle('stlg-hidden',!f.faceDetailRes);
     $('[data-role="face-text"]',r).value=f.text||''; $('[data-role="icon-select"]',r).value=f.icon||'star';
     const p=f.processing;
     $all(r,'[data-param]').forEach(inp=>{ const k=inp.dataset.param; if(inp.type==='checkbox') inp.checked=!!p[k]; else inp.value=p[k]; });
     $all(r,'[data-face]').forEach(inp=>{ const k=inp.dataset.face; if(k==='scale') inp.value=Math.round((f.scale||1)*100); else if(k==='offsetX'||k==='offsetY') inp.value=Math.round((f[k]||0)*100); else inp.value=f[k]||0; });
     $all(r,'[data-facecheck]').forEach(inp=>{ inp.checked=!!f[inp.dataset.facecheck]; });
-    $all(r,'[data-model]').forEach(inp=>{ const k=inp.dataset.model, v=this.state.params[k]; if(inp.type==='checkbox') inp.checked=!!v; else if(inp.tagName==='SELECT') inp.value=v; else if(k==='thickness'||k==='borderWidth') inp.value=Math.round(v*10); else if(k==='relief'||k==='borderHeight') inp.value=Math.round(v*100); else inp.value=v; });
+    $all(r,'[data-model]').forEach(inp=>{ const k=inp.dataset.model, v=this.faceOptions()[k]; if(inp.type==='checkbox') inp.checked=!!v; else if(inp.tagName==='SELECT') inp.value=v; else if(k==='thickness'||k==='borderWidth') inp.value=Math.round(v*10); else if(k==='relief'||k==='borderHeight') inp.value=Math.round(v*100); else inp.value=v; });
   }
   syncSourceButtons(){
     const f=this.face(), r=this.root;
-    ['text','icon','image'].forEach(s=>{ const b=$(`[data-action="source-${s}"]`,r); if(b) b.classList.toggle('active',f.sourceType===s || (s==='text'&&f.sourceType==='number')); });
+    ['text','icon','image','empty'].forEach(s=>{ const b=$(`[data-action="source-${s}"]`,r); if(b) b.classList.toggle('active',f.sourceType===s || (s==='text'&&f.sourceType==='number')); });
     $('[data-role="text-box"]',r).classList.toggle('stlg-hidden',!(f.sourceType==='text'||f.sourceType==='number'));
     $('[data-role="icon-box"]',r).classList.toggle('stlg-hidden',f.sourceType!=='icon');
     $('[data-role="image-box"]',r).classList.toggle('stlg-hidden',f.sourceType!=='image');
@@ -4026,7 +4139,7 @@ class STLGeneratorApp{
       else if(id==='scale') val=Math.round((f.scale||1)*100);
       else if(id==='offsetX'||id==='offsetY') val=Math.round((f[id]||0)*100);
       else if(id==='rotation') val=f.rotation||0;
-      else if(id in this.state.params){ val=this.state.params[id]; if(id==='thickness'||id==='borderWidth') val=Math.round(val*10); if(id==='relief'||id==='borderHeight') val=Math.round(val*100); }
+      else if(id in this.state.params){ val=this.faceOptions()[id]; if(id==='thickness'||id==='borderWidth') val=Math.round(val*10); if(id==='relief'||id==='borderHeight') val=Math.round(val*100); }
       if(val!==null) out.textContent=formatVal(id, val);
     });
   }
@@ -4037,7 +4150,9 @@ class STLGeneratorApp{
   }
   draw2D(){
     const r=this.root, f=this.face(); if(!f) return;
-    const proc=processFace(f, faceShapeForPiece(this.state), {size:384});
+    const desc=window.TokenGeometry?.descriptors(this.state).faces[this.state.selectedFace];
+    if(this.viewer&&desc){this.viewer.activeFace=desc;this.viewer.reliefRange=Math.max(.1,this.state.params.relief??1.2);if(this.viewer.faceView)this.viewer.setFaceView(desc);}
+    const proc=processFace(f, desc||faceShapeForPiece(this.state), {size:384});
     const oc=$('[data-role="original"]',r), pc=$('[data-role="processed"]',r);
     const octx=oc.getContext('2d'), pctx=pc.getContext('2d');
     octx.clearRect(0,0,oc.width,oc.height); pctx.clearRect(0,0,pc.width,pc.height); octx.drawImage(proc.source,0,0,oc.width,oc.height);
@@ -4047,6 +4162,7 @@ class STLGeneratorApp{
     $('[data-role="mask-label"]',r).textContent='visible '+(proc.activeRatio*100).toFixed(0)+'%';
   }
   drawGuide(ctx, size){
+    if(window.TokenGeometry){const f=window.TokenGeometry.descriptors(this.state).faces[this.state.selectedFace];ctx.save();ctx.setLineDash([6,4]);ctx.strokeStyle='rgba(243,205,54,.95)';ctx.lineWidth=1.5;window.TokenGeometry.trace(ctx,f.polygon,f.extent,size);ctx.stroke();ctx.setLineDash([2,4]);ctx.strokeStyle='rgba(255,255,255,.6)';window.TokenGeometry.trace(ctx,f.safe,f.extent,size);ctx.stroke();ctx.restore();return;}
     const shape=faceShapeForPiece(this.state); if(shape==='free') return;
     ctx.save(); ctx.setLineDash([8,6]); ctx.lineWidth=2; ctx.strokeStyle='rgba(117,203,255,.95)';
     drawShapeMask(ctx, shape, size, Math.round(size*0.045)); ctx.stroke();
@@ -4056,12 +4172,12 @@ class STLGeneratorApp{
   }
   drawMask(ctx, proc, size){
     const img=ctx.createImageData(size,size), d=img.data, s=proc.size;
-    for(let y=0;y<size;y++) for(let x=0;x<size;x++){ const sx=Math.floor(x/size*s), sy=Math.floor(y/size*s), p=sy*s+sx, i=(y*size+x)*4; const on=proc.gray[p]>proc.threshold && proc.alpha[p]>0.04; d[i]=on?124:0; d[i+1]=on?230:0; d[i+2]=on?175:0; d[i+3]=255; }
+    for(let y=0;y<size;y++) for(let x=0;x<size;x++){ const sx=Math.floor(x/size*s), sy=Math.floor(y/size*s), p=sy*s+sx, i=(y*size+x)*4; const on=proc.gray[p]>proc.threshold && proc.alpha[p]>0.04; d[i]=on?245:0; d[i+1]=on?210:0; d[i+2]=on?65:0; d[i+3]=255; }
     ctx.putImageData(img,0,0);
   }
   drawContour(ctx, proc, size){
     ctx.drawImage(proc.processed,0,0,size,size); const img=ctx.getImageData(0,0,size,size), d=img.data, s=size;
-    for(let y=1;y<s-1;y++) for(let x=1;x<s-1;x++){ const i=(y*s+x)*4, v=d[i]; const e=Math.abs(v-d[(y*s+x+1)*4])+Math.abs(v-d[(y*s+x-1)*4])+Math.abs(v-d[((y+1)*s+x)*4])+Math.abs(v-d[((y-1)*s+x)*4]); if(e>90){ d[i]=121; d[i+1]=203; d[i+2]=255; d[i+3]=255; } }
+    for(let y=1;y<s-1;y++) for(let x=1;x<s-1;x++){ const i=(y*s+x)*4, v=d[i]; const e=Math.abs(v-d[(y*s+x+1)*4])+Math.abs(v-d[(y*s+x-1)*4])+Math.abs(v-d[((y+1)*s+x)*4])+Math.abs(v-d[((y-1)*s+x)*4]); if(e>90){ d[i]=245; d[i+1]=210; d[i+2]=65; d[i+3]=255; } }
     ctx.putImageData(img,0,0);
   }
   drawReconstructed(ctx, proc, size){
@@ -4073,31 +4189,32 @@ class STLGeneratorApp{
     const bins=gradientMode?Math.max(levels-1, Math.min(16, Math.round(lerp(levels-1,16,blend)))):levels-1;
     for(let p=0,i=0;p<sample.gray.length;p++,i+=4){
       const g=sample.gray[p], a=sample.alpha[p];
-      if(f.processing.blackVoid && (a<0.10 || g<proc.threshold)){ d[i]=12; d[i+1]=18; d[i+2]=30; d[i+3]=120; continue; }
+      if(f.processing.blackVoid && (a<0.10 || g<proc.threshold)){ d[i]=d[i+1]=d[i+2]=24; d[i+3]=120; continue; }
       const q=gradientMode?clamp(g):Math.round(clamp(g)*(levels-1))/(levels-1);
       const cls=Math.round(q*bins), v=Math.round((cls/bins)*255);
-      d[i]=Math.round(v*0.72); d[i+1]=Math.min(255,Math.round(v*1.02+28)); d[i+2]=Math.min(255,Math.round(v*1.12+36)); d[i+3]=cls>0?255:90;
+      d[i]=d[i+1]=d[i+2]=v; d[i+3]=cls>0?255:90;
     }
     ctx.putImageData(img,0,0);
     this.drawGuide(ctx,size);
   }
-  processAll(size=384){ const shape=faceShapeForPiece(this.state); return this.state.faces.map(f=>processFace(f, shape, {size:((f.faceDetailRes&&f.faceDetailRes>0)?Math.min(f.faceDetailRes,2800):size)})); }
-  buildPreviewSoon(ms=170){ if(!this.livePreview){ this.draw2D(); return; } clearTimeout(this.buildScheduled); this.buildScheduled=setTimeout(()=>this.buildPreview(),ms); }
-  buildPreview(){
+  processAll(size=384){ const desc=window.TokenGeometry?.descriptors(this.state);return this.state.faces.map((f,i)=>f.sourceType==='empty'?null:processFace(f,desc?.faces[i]||faceShapeForPiece(this.state),{size:Math.min(2048,f.faceDetailRes||size)})); }
+  buildPreviewSoon(ms=170){this.remember();this.revision++;this.workerClient?.cancel();clearTimeout(this.galleryScheduled);this.galleryScheduled=setTimeout(()=>{if(!this.destroyed)this.renderFaceGallery();},100);$('[data-action="export"]',this.root).disabled=true;if(!this.livePreview){ this.draw2D(); return; } clearTimeout(this.buildScheduled); this.buildScheduled=setTimeout(()=>this.buildPreview(),ms); }
+  async buildPreview(){
+    const revision=this.revision;
     try{
+      await window.STLGenerator.ready;if(revision!==this.revision)return;
+      this.draw2D();
       this.setStatus('Actualizando preview…','warn');
       const res=effectiveResolution(this.state.params.detailRes||this.state.params.previewRes, this.state.params);
-      const processed=this.processAll(Math.max(768, Math.min(2200, res*4)));
-      const mesh=buildMeshWithinBudget(this.state, processed, res);
-      this.currentMesh=mesh;
-      const _bvMM=this.state.params.shapeBevel||0; if(_bvMM>0) bevelSharpEdges(mesh,_bvMM);
+      const processed=this.processAll(Math.max(512,Math.min(1536,res*2)));
+      if(!this.workerClient)this.workerClient=new window.TokenGeometry.WorkerClient();
+      const mesh=await this.workerClient.build(this.state,processed,res);
+      if(this.destroyed||revision!==this.revision)return;
+      this.currentMesh=mesh;this.currentMeshRevision=revision;
       let previewMesh=mesh;
       if(this.viewer){
         try{ this.viewer.setMesh(previewMesh); }
-        catch(viewErr){
-          previewMesh=buildPreviewMeshWithinViewerBudget(this, this.state, processed, Math.min(res, Math.max(48, Math.floor(res*0.75))));
-          this.viewer.setMesh(previewMesh);
-        }
+        catch(viewErr){throw new Error('No se puede mostrar la malla final en este navegador: '+viewErr.message);}
       }
       const st=mesh.stats();
       $('[data-role="poly"]',this.root).textContent=st.triangles.toLocaleString('es-CL');
@@ -4108,9 +4225,10 @@ class STLGeneratorApp{
       line.textContent=previewMesh&&previewMesh._previewReductionNote ? `Preview 3D listo. ${previewMesh._previewReductionNote}. El STL usará la geometría completa.` : 'Preview 3D listo. Puedes exportar STL.';
       this.validateStats(st);
       this.setStatus('Preview listo','ok');
-    }catch(e){ console.error(e); const msg=String(e&&e.message||e||'Error desconocido en preview'); $('[data-role="status-line"]',this.root).textContent=msg; this.setStatus('Error en preview','bad'); }
+    }catch(e){if(this.destroyed||revision!==this.revision||e.name==='AbortError')return;console.error(e);this.currentMesh=null;$('[data-action="export"]',this.root).disabled=true; const msg=String(e&&e.message||e||'Error desconocido en preview'); $('[data-role="status-line"]',this.root).textContent=msg; this.setStatus('Error en preview','bad'); }
   }
   validateStats(st){
+    if(this.currentMesh?._engine){const check=window.TokenGeometry.inspect(this.currentMesh);const line=$('[data-role="warning-line"]',this.root);line.textContent=check.ok?((this.currentMesh._repairNotes||[]).join(' · ')||'Sólido cerrado y orientado; diseño conservado.') : check.issues.join(' · ');line.className=check.ok?'stlg-warn':'stlg-bad';$('[data-action="export"]',this.root).disabled=!check.ok;return check.ok;}
     const warn=[]; let critical=false;
     if(st.triangles>(this.state.params.maxTriangles||120000)) warn.push('malla sobre el límite elegido');
     if(st.triangles>160000) warn.push('malla pesada');
@@ -4141,8 +4259,17 @@ class STLGeneratorApp{
     if(critical) $('[data-role="status-line"]',this.root).textContent='La exportación está bloqueada: corrige la geometría indicada.';
     return !critical;
   }
-  exportSTL(){
+  async exportSTL(){
     try{
+      await window.STLGenerator.ready;
+      if(window.TokenGeometry){
+        if(!this.currentMesh||this.currentMeshRevision!==this.revision)await this.buildPreview();
+        const mesh=this.currentMesh;if(!mesh||this.currentMeshRevision!==this.revision)throw new Error('Espera a que termine la construcción actual.');
+        const check=window.TokenGeometry.inspect(mesh);if(!check.ok)throw new Error(check.issues.join(' · '));
+        const name=(this._exportName?.value||'tokenmaker').trim().replace(/[^a-zA-Z0-9_-]/g,'_')||'tokenmaker';
+        downloadBlob(new Blob([window.TokenGeometry.binarySTL(mesh)],{type:'model/stl'}),name+'.stl');
+        $('[data-role="status-line"]',this.root).textContent=`STL exportado: ${mesh.stats().triangles.toLocaleString('es-CL')} triángulos. Misma geometría que la vista final.`;this.setStatus('STL exportado','ok');return;
+      }
       this.setStatus('Generando STL…','warn');
       const res=effectiveResolution(this.state.params.detailRes||this.state.params.exportRes,this.state.params); const processed=this.processAll(Math.max(1024,Math.min(2800,res*3))); const mesh=buildMeshWithinBudget(this.state,processed,res);
       let check=meshBlockingIssues(mesh);
@@ -4157,17 +4284,52 @@ class STLGeneratorApp{
   setStatus(text, kind='ok'){
     const b=$('[data-role="status"]',this.root); b.textContent=text; b.className='stlg-pill '+kind;
   }
+  copyState(state=this.state){return {...state,params:{...state.params},faces:state.faces.map(f=>({...f,processing:{...f.processing},...(f.reliefOptions?{reliefOptions:{...f.reliefOptions}}:{})}))};}
+  remember(){
+    if(this.restoring)return;
+    const state=this.copyState(),key=JSON.stringify(state,(k,v)=>{if(k!=='image'||!v)return v;if(!this.imageIds.has(v))this.imageIds.set(v,this.nextImageId++);return this.imageIds.get(v);});
+    if(this.history[this.historyIndex]?.key===key)return;
+    this.history.length=this.historyIndex+1;this.history.push({state,key});if(this.history.length>40)this.history.shift();this.historyIndex=this.history.length-1;this.historyButtons();
+  }
+  historyButtons(){const a=$('[data-action="undo"]',this.root),b=$('[data-action="redo"]',this.root);if(a)a.disabled=this.historyIndex<=0;if(b)b.disabled=this.historyIndex>=this.history.length-1;}
+  travelHistory(delta){const next=this.historyIndex+delta;if(next<0||next>=this.history.length)return;this.historyIndex=next;this.restoring=true;this.state=this.copyState(this.history[next].state);this.syncAll();this.buildPreviewSoon();this.restoring=false;this.historyButtons();}
+  projectData(){
+    const state=this.copyState();state.faces=state.faces.map(f=>{let image=null;if(f.image){const c=makeCanvas(1);c.width=f.image.width;c.height=f.image.height;c.getContext('2d').drawImage(f.image,0,0);image=c.toDataURL('image/png');}return {...f,image};});
+    return {format:'tokenmaker-project',version:1,engine:window.TokenGeometry?.version,state};
+  }
+  saveProject(){try{downloadBlob(new Blob([JSON.stringify(this.projectData())],{type:'application/json'}),'proyecto.tokenmaker.json');this.setStatus('Proyecto guardado','ok');}catch(e){this.setStatus('Error al guardar','bad');$('[data-role="status-line"]',this.root).textContent=e.message;}}
+  async openProject(project){
+    if(project?.format!=='tokenmaker-project'||project.version!==1||!project.state)throw new Error('Formato de proyecto no compatible.');
+    const s=project.state;if(!['dice','flat'].includes(s.kind)||!Array.isArray(s.faces)||s.faces.length>20||s.faces.length<1)throw new Error('Estructura de proyecto incorrecta.');
+    if(s.kind==='dice'&&!['d4','d6','d8','d10','d12','d20'].includes(s.pieceType))throw new Error('Tipo de dado desconocido.');
+    if(!['circle','square','rectangle','triangle','pentagon','hexagon','octagon','diamond','free'].includes(s.flatShape))throw new Error('Forma desconocida.');
+    const params={...this.state.params};for(const k of Object.keys(params)){const v=s.params?.[k];if(v!==undefined&&typeof v===typeof params[k]&&(typeof v!=='number'||Number.isFinite(v)))params[k]=v;}
+    params.shapeBevelSegments=Math.max(1,Math.min(12,Math.round(s.params?.shapeBevelSegments||1)));
+    for(const k of ['diameter','width','height','diceSize','thickness'])if(params[k]<=0||params[k]>1000)throw new Error('Dimensión fuera del intervalo admitido.');
+    params.relief=Math.max(0,Math.min(100,params.relief));params.detailRes=Math.max(32,Math.min(1200,params.detailRes));params.maxTriangles=Math.max(1000,Math.min(2000000,params.maxTriangles));
+    const faces=await Promise.all(s.faces.map(async(raw,i)=>{const f=newFace(i);for(const k of ['sourceType','text','icon','font','imageLabel'])if(typeof raw[k]==='string')f[k]=raw[k];
+      if(!['text','number','image','icon','empty'].includes(f.sourceType))throw new Error('Contenido de cara desconocido.');
+      for(const k of ['scale','offsetX','offsetY','rotation','faceDetailRes'])if(Number.isFinite(raw[k]))f[k]=raw[k];f.scale=Math.max(.05,Math.min(8,f.scale));f.faceDetailRes=Math.max(0,Math.min(2048,f.faceDetailRes));
+      f.flipX=!!raw.flipX;f.flipY=!!raw.flipY;for(const k of Object.keys(f.processing)){const v=raw.processing?.[k];if(typeof v===typeof f.processing[k]&&(typeof v!=='number'||Number.isFinite(v)))f.processing[k]=v;}
+      f.processing.levels=Math.max(2,Math.min(32,f.processing.levels));
+      if(raw.reliefOptions){f.reliefOptions={};for(const key of Object.keys(FACE_RELIEF_DEFAULTS)){const value=raw.reliefOptions[key];if(typeof value===typeof FACE_RELIEF_DEFAULTS[key]&&(typeof value!=='number'||Number.isFinite(value)))f.reliefOptions[key]=value;}}
+      if(raw.image){if(typeof raw.image!=='string'||!raw.image.startsWith('data:image/png;base64,'))throw new Error('Imagen de proyecto no válida.');f.image=await new Promise((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(new Error('Imagen dañada'));img.src=raw.image;});}return f;}));
+    this.state={kind:s.kind,pieceType:s.kind==='dice'?s.pieceType:'coin',flatShape:s.flatShape,flatSides:s.flatSides===2?2:1,selectedFace:Math.max(0,Math.min(faces.length-1,s.selectedFace||0)),params,faces};this.faceReserve=[];this.syncAll();this.buildPreviewSoon();
+  }
+  destroy(){this.destroyed=true;this.revision++;clearTimeout(this.buildScheduled);clearTimeout(this.galleryScheduled);this.workbenchEvents?.abort();this.workerClient?.cancel();this.viewer?.destroy();this.viewer=null;this._tooltipEl?.remove();this.root.replaceChildren();this.currentMesh=null;this.state.faces=[];this.loadedImages=[];this.history=[];this.faceReserve=[];delete this.root.tokenMaker;}
 }
 
 window.STLGenerator = {
   mount(target, config={}){
     const el = typeof target === 'string' ? document.querySelector(target) : target;
     if(!el) throw new Error('No se encontró el contenedor para STLGenerator.mount');
-    return new STLGeneratorApp(el, config);
+    const app=new STLGeneratorApp(el, config);el.tokenMaker=app;return app;
   },
   __debug:{
+    buildBasePolyhedron,drawIcon,createFaceSourceCanvas,resizeProcessed,prepareContour,
     newFace, processFace, buildMesh, buildMeshWithinBudget, effectiveResolution,
     meshToAsciiSTL, makeCanvas, faceShapeForPiece, MeshData, meshQualityReport, meshBlockingIssues, removeDegenerateTriangles, removeDuplicateTriangles, fillBoundaryHoles, removeFloatingComponents, repairNonManifoldEdges, voxelRemeshLargestSolid, repairMeshForPrinting, compactMeshVertices, buildClippedGridTriangulation, buildFlatHeightfieldFromSamples, buildDiceHeightfieldFromSamples, regularShapePolygon, distanceTo, addPlanarHeightColumnsFromSample, extractBoundaryLoops, buildLoopGroupsFromMask, triangulatePolygonWithHoles, refinePlanarTriangulation, weldMeshVertices, repairCollinearBoundaryTJunctions, meshFloatingComponentReport, largestFreeShapePoly, planarActiveGroupsFromSample, planarFootprintGroupsFromSample, planarFootprintGroups, planarReliefClassData, classGroups, addCapWithMaskGroups, addExtrudedPolygonSides, safeReliefForFlat, safeReliefForDice, addEngravedPlanarHeightColumnsFromSample, addEngravedLoopGroups, planarAdaptiveHighlightGroupsFromSample, raisedRingGroup, addRaisedRing, scaleLoopAroundCentroid, addCapGroup, addWallLoop, addContourBridge, applyImageProcessingDefaults, smoothHeightField, gaussianBlurFloat, binaryHeightWithCurve, prepareHeightSample, buildAlignedHeightBuffer, sampleAlignedHeightBuffer, imageFacesUseBinaryStep, safeSVGReference, sanitizeSVGStyle, sanitizeSVG, svgRenderGeometry, isSVGFile, loadSVGToCanvas, buildFlatPiece, buildDice
   }
 };
+window.STLGenerator.ready=typeof document==='undefined'?Promise.resolve():loadGeometryScript('vendor/manifold-offline.js').then(()=>loadGeometryScript('geometry-engine.js')).then(()=>window.TokenGeometryReady).then(()=>loadGeometryScript('geometry-worker-source.js'));
 })();
