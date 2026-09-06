@@ -23,7 +23,3 @@ Las caras se recorren de seis en seis. Puedes seleccionar hasta seis para aplica
 ## Nota
 
 El modelo se valida antes de exportar, pero conviene revisarlo en un laminador antes de imprimir. El tamaño mínimo imprimible depende de la impresora, el material y el perfil de impresión.
-
-## Terceros
-
-La construcción sólida usa Manifold 3.5.1, distribuido localmente bajo licencia Apache-2.0. Consulta [sdk/vendor/LICENSE](sdk/vendor/LICENSE).
